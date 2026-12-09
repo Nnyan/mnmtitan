@@ -6,7 +6,7 @@ and boat routes run along the coast. The Deep is drawn as a second panel below.
 
     python overview.py <mnmatlas dir> <out dir>
 """
-import json, math, sys, base64, datetime
+import json, math, os, sys, base64, datetime
 from pathlib import Path
 from html import escape
 import numpy as np
@@ -15,6 +15,7 @@ from shapely.ops import unary_union, nearest_points, polylabel
 
 from render import PAL, FONTS, tw, PORTAL
 import rough
+from fsutil import write_atomic
 
 TYPE_COL = {'city': '#ead9b5', 'outdoor': '#d3e4b9', 'dungeon': '#d6cfc2'}
 TYPE_EDGE = {'city': '#8a6a35', 'outdoor': '#5d7d3c', 'dungeon': '#5d5446'}
@@ -156,7 +157,7 @@ def main(site, out):
             else:
                 nb = [lab_at[b] for b in zones[z]['links'] if b in lab_at]
                 anchor[z] = tuple(np.mean(nb, 0)) if nb else (panel.centroid.x, panel.centroid.y)
-        for z in has_door:
+        for z in sorted(has_door):
             x, y = anchor[z]
             obst.append(box(x - 12, y - 12, x + 12, y + 12))
         land = unary_union(list(P.values())) if P else Point(0, 0).buffer(1)
@@ -312,11 +313,11 @@ def main(site, out):
     legend(a, zones, PANEL_W + 90, 190)
     a(f'<text x="{MARGIN - 20}" y="{H - 18:.0f}" font-size="16" fill="{PAL["gridtxt"]}">Zone outlines and entrances from the MnM Atlas world map; '
       f'connections from MnM Atlas zone exits, the Monsters and Memories Wiki and cogm.app; portal spots from MnM Atlas community markers. '
-      f'Unofficial fan map · drawn {datetime.date.today().isoformat()}</text>')
+      f'In the spirit of the classic EQ Atlas. Unofficial fan map · data of {(os.environ.get("MNM_DATA_DATE") or datetime.date.today().isoformat())[:10]}</text>')
     a('</svg>')
     import xml.etree.ElementTree as ET
     ET.fromstring('\n'.join(o))   # must be strict XML to load as an <img>
-    (out / 'overview.svg').write_text('\n'.join(o), encoding='utf8')
+    write_atomic(out / 'overview.svg', '\n'.join(o), if_changed=True)
     print('overview.svg', int(W), int(H))
 
 

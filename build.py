@@ -61,7 +61,39 @@ def git(*args, capture=True, check=True):
 
 
 def py(script, *args):
-    run(sys.executable, '-X', 'utf8', TOOLS / script, *args, cwd=TOOLS)
+    # the map data's date goes on the sheets, so a rebuild leaves unchanged zones byte-identical (and skips their PNGs)
+    env = dict(os.environ, MNM_DATA_DATE=data_date())
+    run(sys.executable, '-X', 'utf8', TOOLS / script, *args, cwd=TOOLS, env=env)
+
+
+class Lock:
+    """Only one build/update at a time (the daily job and an incoming wiki sync can otherwise overlap)."""
+    def __init__(self):
+        self.path = ROOT / '.build.lock'
+
+    def __enter__(self):
+        for _ in range(2):
+            try:
+                self.fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(self.fd, str(os.getpid()).encode())
+                return self
+            except FileExistsError:
+                age = time.time() - self.path.stat().st_mtime
+                if age > 4 * 3600:                     # left behind by a crash
+                    self.path.unlink(missing_ok=True); continue
+                raise SystemExit(f'Another build is running (lock {self.path}, {age / 60:.0f} min old). Try again later.')
+        raise SystemExit('Could not take the build lock.')
+
+    def __exit__(self, *a):
+        self.release()
+
+    def release(self):
+        if getattr(self, 'fd', None) is not None:
+            os.close(self.fd); self.fd = None
+            self.path.unlink(missing_ok=True)
+
+
+LOCK = Lock()
 
 
 def load_json(p, default):
@@ -106,6 +138,15 @@ def markers_hash():
         for p in sorted(d.glob('*.json')):
             h.update(str(p.relative_to(ROOT)).encode()); h.update(p.read_bytes())
     return h.hexdigest()[:16]
+
+
+_DATE = {}
+
+
+def data_date():
+    if 'd' not in _DATE:
+        _DATE['d'] = data_commit()[1] if (SRC / '.git').exists() else ''
+    return _DATE['d']
 
 
 def data_commit():
@@ -219,6 +260,7 @@ def update(a, cfg):
     if code_changed and not a.no_restart:
         # restart with the new code so the rest of the check uses it
         say('Restarting with the updated code.')
+        LOCK.release()                      # the restarted process takes it again
         os.execv(sys.executable, [sys.executable, str(ROOT / 'build.py'), *sys.argv[1:], '--no-restart'])
     st = load_json(STATE, {})
     if not st.get('last_pip') or time.time() - st.get('last_pip', 0) > 7 * 86400:
@@ -226,9 +268,12 @@ def update(a, cfg):
         write_state(built=False, last_pip=time.time())
     old = st.get('data_commit')
     fetch_data(False)
+    _DATE.clear()                           # the data may have just changed
     sources.fetch_markers(log=say)
     new, date = data_commit()
-    if not STATE.exists() or new != old or st.get('code') != code_hash() or st.get('markers', markers_hash()) != markers_hash()             or not (OUT / 'index.html').exists():
+    changed = (not STATE.exists() or new != old or st.get('code') != code_hash()
+               or st.get('markers', markers_hash()) != markers_hash() or not (OUT / 'index.html').exists())
+    if changed:
         say(f'New map data ({(old or "none")[:7]} -> {new[:7]}, published {date}) or new code: full rebuild.')
         a.fetched = True                    # data already fetched above; wiki cache refreshes itself if stale
         build(a, cfg)
@@ -297,22 +342,23 @@ def main():
             lf.replace(LOGS / 'update.old.log')
         LOG = open(lf, 'a', encoding='utf8')
     try:
-        if a.wiki_sync:
-            if not cfg.get('wiki_push'):
-                raise SystemExit('Set "wiki_push" in atlas.config.json first.')
-            if wiki_stale():
-                say('Refreshing the wiki cache.')
-                py('drops.py', SRC, OUT)
-                py('site.py', OUT)
-            if not push_wiki(cfg):
-                raise SystemExit(1)
-        elif a.update:
-            update(a, cfg)
-        else:
-            build(a, cfg)
-            say(f'\nDone. Open {OUT / "index.html"}')
-            if a.serve:
-                serve(a.port)
+        with LOCK:
+            if a.wiki_sync:
+                if not cfg.get('wiki_push'):
+                    raise SystemExit('Set "wiki_push" in atlas.config.json first.')
+                if wiki_stale():
+                    say('Refreshing the wiki cache.')
+                    py('drops.py', SRC, OUT)
+                    py('site.py', OUT)
+                if not push_wiki(cfg):
+                    raise SystemExit(1)
+            elif a.update:
+                update(a, cfg)
+            else:
+                build(a, cfg)
+                say(f'\nDone. Open {OUT / "index.html"}')
+        if a.serve and not (a.update or a.wiki_sync):
+            serve(a.port)        # outside the lock: serving runs until you stop it
     except SystemExit as e:
         if LOG and e.code not in (0, None):
             say('ERROR:', e.code)

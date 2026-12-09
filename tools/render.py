@@ -3,7 +3,7 @@
 Terrain comes from each zone's walk grid (ground.bin), markers/labels from the MnM Atlas data files.
 Usage: python render.py <mnmatlas dir> <out dir> [zone ...]
 """
-import base64, json, math, re, sys, datetime
+import base64, json, math, os, re, sys, datetime
 from pathlib import Path
 from html import escape
 
@@ -16,6 +16,8 @@ from PIL import ImageFont
 import ground
 import xml.etree.ElementTree as ET
 import rough
+import sources
+from fsutil import write_atomic
 from zones_meta import portal_kind
 
 ZMETA = {}
@@ -31,13 +33,19 @@ MARGIN = 46            # space around the map for grid labels
 FOOT_H = 34
 BADGE_R = 12
 
+# Bright, clear colour blocks in the spirit of the EQ Atlas: pale washes, one crisp ink outline, no busy fill hatching.
 PAL = dict(
-    paper='#f4ecd6', ink='#3f362b', grid='#b4a98f', gridtxt='#8a7d62',
-    land=['#d6e5bd', '#c3d8a2', '#dccca1'],    # low, mid, high ground
-    water='#a8cde0', water_line='#5f8fa8',
-    floor='#f1e3c3', rock='#9b9283', town='#e9dcc0',
-    label='#5a4630', exit_fill='#fffaf0', exit_ink='#7a2a1a',
+    paper='#f8f3e4', ink='#3a3128', grid='#b9ae94', gridtxt='#857858',
+    land=['#dcedc4', '#c7e2a6', '#ead9a6'],    # low, mid, high ground
+    water='#acd7ec', water_line='#4f88a6',
+    floor='#f7ecd2', rock='#9b9283', town='#f1e4c6',
+    label='#55432e', exit_fill='#fffcf3', exit_ink='#7a2a1a',
 )
+# Optional grid in game coordinates, for if the game ever shows players their position. Off unless
+# atlas.config.json has e.g. "grid": {"game_coords": true, "step": 500}. Positions come from the MnM Atlas
+# projection without its fine warp, so treat them as approximate.
+GRID = {}
+DRAWN = ''          # date printed on the sheets (the map data's date, so unchanged zones stay byte-identical)
 
 GROUPS = {   # group: (badge fill, legend heading, categories)
     'camp':    ('#c0392b', 'Mob camps', {'Mob camp'}),
@@ -80,6 +88,16 @@ def exit_name(n):
     return n if re.match(r'(to|from|into|up|down|exit)(?![a-z])', n, re.I) else 'to ' + n
 
 
+def exit_label(src):
+    """(text, is_teleporter) for an exit marker/label. Teleporter NPCs and pads say where they send you."""
+    nm = src['name'].strip()
+    dest = ZMETA.get(src.get('toMap') or '', {}).get('title') or ''
+    tele = 'teleport' in (src.get('travel') or src.get('category') or '').lower() or nm.lower().startswith(('portal master', 'teleporter'))
+    if tele:
+        return (f'{nm} → {dest}' if dest and dest.lower() not in nm.lower() else nm), True
+    return exit_name(nm), False
+
+
 def rjson(p):
     return json.loads(Path(p).read_text(encoding='utf-8-sig'))   # extras/*.json may be saved with a BOM
 
@@ -103,6 +121,41 @@ def contours_path(mask, smooth=1.4, tol=0.8, min_len=12, seed=4, amp=2.2):
             continue
         parts.append(rough.path(rough.jitter(pts, seed, amp, 55, 9) if amp else pts))
     return ''.join(parts)
+
+
+def game_grid(pr, hmed, x0, y0, s, W, H, step):
+    """Lines and edge labels for a grid in game units: [(svg path, label, (lx, ly, anchor))]."""
+    ax, bx, cx, dx = pr['x']; ay, by, cy, dy = pr['y']
+    det = ax * cy - cx * ay
+    if abs(det) < 1e-9:
+        return []
+
+    def world(u, v):                      # map pixel -> game (X, Z), at the zone's typical height
+        u2, v2 = u - bx * hmed - dx, v - by * hmed - dy
+        return (cy * u2 - cx * v2) / det, (ax * v2 - ay * u2) / det
+
+    def mappx(X, Z):                      # game -> sheet pixel
+        return (ax * X + cx * Z + bx * hmed + dx - x0) * s, (ay * X + cy * Z + by * hmed + dy - y0) * s
+    corners = [world(x0 + u / s, y0 + v / s) for u, v in ((0, 0), (W, 0), (0, H), (W, H))]
+    Xs, Zs = [c[0] for c in corners], [c[1] for c in corners]
+    out = []
+    for axis, lo, hi, olo, ohi in (('X', min(Xs), max(Xs), min(Zs), max(Zs)), ('Z', min(Zs), max(Zs), min(Xs), max(Xs))):
+        k = math.ceil(lo / step)
+        while k * step <= hi and len(out) < 80:
+            val = k * step
+            a_ = mappx(val, olo) if axis == 'X' else mappx(olo, val)
+            b_ = mappx(val, ohi) if axis == 'X' else mappx(ohi, val)
+            du, dv = b_[0] - a_[0], b_[1] - a_[1]
+            if abs(dv) >= abs(du) and abs(dv) > 1e-6:         # runs top to bottom: label it along the top
+                tpar = (0 - a_[1]) / dv; lab = (a_[0] + du * tpar + 4, 16, 'start')
+            elif abs(du) > 1e-6:                               # runs across: label it on the left
+                tpar = (0 - a_[0]) / du; lab = (6, a_[1] + dv * tpar - 4, 'start')
+            else:
+                k += 1; continue
+            if 0 <= lab[0] <= W - 40 and 12 <= lab[1] <= H - 4:
+                out.append((f'M{a_[0]:.1f},{a_[1]:.1f}L{b_[0]:.1f},{b_[1]:.1f}', f'{axis} {val:g}', lab))
+            k += 1
+    return out
 
 
 def clean(mask, min_obj, min_hole):
@@ -274,7 +327,6 @@ def render_level(z: Zone, lvl, out_dir: Path):
         base = PAL['floor']
 
     land_d = contours_path(land)
-    land_d2 = contours_path(land, seed=11, amp=1.6)
     wat_d = contours_path(wat, 1.6)
     rock_d = ''
     cliff_d = ''
@@ -454,11 +506,10 @@ def render_level(z: Zone, lvl, out_dir: Path):
         a(f'<path d="{rock_d}" fill="#d8d0bf" fill-rule="evenodd"/>')
         a(f'<path d="{rock_d}" fill="url(#hr)" fill-rule="evenodd"/>')
     a(f'<path d="{land_d}" fill="{base}" fill-rule="evenodd"/>')
-    a(f'<path d="{land_d}" fill="url(#hl)" fill-rule="evenodd" opacity="{.7 if kind == "outdoor" else .25}"/>')
     for d, col in band_paths:
         a(f'<path d="{d}" fill="{col}" fill-rule="evenodd"/>')
-        a(f'<path d="{d}" fill="url(#hh)" fill-rule="evenodd"/>')
-        a(f'<path d="{d}" fill="none" stroke="#8c7a55" stroke-width="1" stroke-dasharray="6 4" opacity=".7"/>')
+        a(f'<path d="{d}" fill="url(#hh)" fill-rule="evenodd" opacity=".45"/>')
+        a(f'<path d="{d}" fill="none" stroke="#8c7a55" stroke-width="1" stroke-dasharray="6 4" opacity=".6"/>')
     if cliff_d:
         a(f'<path d="{cliff_d}" fill="#cfc4ad" fill-rule="evenodd"/>')
         a(f'<path d="{cliff_d}" fill="url(#hr)" fill-rule="evenodd" opacity=".8"/>')
@@ -468,8 +519,40 @@ def render_level(z: Zone, lvl, out_dir: Path):
         a(f'<path d="{wat_d}" fill="none" stroke="{PAL["water_line"]}" stroke-width="1.4"/>')
     a(f'<path d="{land_d}" fill="none" stroke="{PAL["ink"]}" stroke-width="{2.6 if kind != "outdoor" else 2.2}" stroke-linejoin="round"/>')
     a('</g>')
-    a(f'<path d="{land_d2}" fill="none" stroke="{PAL["ink"]}" stroke-width=".9" opacity=".55"/>')
     a(f'<path class="L-grid" d="{gpath}" stroke="{PAL["grid"]}" stroke-width=".8" fill="none" opacity=".35"/>')
+    if GRID.get('game_coords'):
+        gl = game_grid(pr, float(np.median(h)), x0, y0, s, W, H, float(GRID.get('step') or 500))
+        if gl:
+            a(f'<clipPath id="mapclip"><rect width="{W}" height="{H}"/></clipPath><g class="L-coords">')
+            a(f'<path d="{"".join(g[0] for g in gl)}" clip-path="url(#mapclip)" stroke="#2b6f8f" stroke-width="1.1" '
+              f'stroke-dasharray="2 5" fill="none" opacity=".75"/>')
+            for _, txt, (lx, ly, anc) in gl:
+                a(f'<text class="halo" x="{lx:.0f}" y="{ly:.0f}" font-size="12" font-family="Arial, Helvetica, sans-serif" '
+                  f'text-anchor="{anc}" fill="#2b6f8f">{escape(txt)}</text>')
+            a('</g>')
+
+    # camp areas and patrol routes from the markers' shapes (a camp that sprawls; a named mob that roams)
+    for c in clusters:
+        col = GROUPS[c['g']][0]
+        for it in c['items']:
+            sh = it['mk'].get('shape') or {}
+            ptsw = [T(*q) for q in sh.get('points') or [] if isinstance(q, (list, tuple)) and len(q) >= 2]
+            if not ptsw:
+                continue
+            if sh.get('kind') == 'area':
+                if sh.get('form') == 'circle' and sh.get('r'):
+                    (cxp, cyp), rp = ptsw[0], sh['r'] * s
+                    a(f'<circle class="L-{c["g"]}" cx="{cxp:.1f}" cy="{cyp:.1f}" r="{rp:.1f}" fill="{col}" fill-opacity=".1" '
+                      f'stroke="{col}" stroke-width="2" stroke-dasharray="7 5" stroke-opacity=".75"/>')
+                elif len(ptsw) >= 3:
+                    a(f'<path class="L-{c["g"]}" d="{rough.path(rough.jitter(ptsw, 7, 1.4, 40, 10))}" fill="{col}" fill-opacity=".1" '
+                      f'stroke="{col}" stroke-width="2" stroke-dasharray="7 5" stroke-opacity=".75"/>')
+            elif sh.get('kind') == 'path' and len(ptsw) >= 2:
+                d = rough.path(ptsw, close=bool(sh.get('loop')))
+                a(f'<path class="L-{c["g"]}" d="{d}" fill="none" stroke="{col}" stroke-width="3" stroke-dasharray="1 7" '
+                  f'stroke-linecap="round" opacity=".85"/>')
+                ex_, ey_ = ptsw[-1]
+                a(f'<circle class="L-{c["g"]}" cx="{ex_:.1f}" cy="{ey_:.1f}" r="4" fill="{col}" opacity=".85"/>')
 
     # place labels (districts/buildings), priority order with collision
     boxes = [(c['bx'] - c['rad'], c['by'] - c['rad'], c['bx'] + c['rad'], c['by'] + c['rad']) for c in clusters]
@@ -496,8 +579,8 @@ def render_level(z: Zone, lvl, out_dir: Path):
         wdt = tw(text, size, True) + 6
         for tx, ty, anc in ((bx + rad + 5, by + 5, 'start'), (bx - rad - 5, by + 5, 'end'),
                             (bx, by + rad + size + 2, 'middle'), (bx, by - rad - 6, 'middle')):
-            x0 = tx if anc == 'start' else tx - wdt if anc == 'end' else tx - wdt / 2
-            b = (x0, ty - size, x0 + wdt, ty + 3)
+            lx0 = tx if anc == 'start' else tx - wdt if anc == 'end' else tx - wdt / 2   # not x0: T() uses that
+            b = (lx0, ty - size, lx0 + wdt, ty + 3)
             if 0 <= b[0] and b[2] <= W and not hit(b):
                 boxes.append(b)
                 lay = 'L-names' if c['g'] == 'named' else 'L-levels'
@@ -531,11 +614,11 @@ def render_level(z: Zone, lvl, out_dir: Path):
     seen = []
     for e in exits:
         src = e.get('lb') or e['mk']
-        name = exit_name(src['name'])
+        name, tele = exit_label(src)
         if any(name == n and math.hypot(e['x'] - x, e['y'] - y) < 200 for n, x, y in seen):
             continue
         seen.append((name, e['x'], e['y']))
-        arrow = ARROW.get(src.get('arrow') or src.get('direction') or '', '➜' if False else '→')
+        arrow = '★' if tele else ARROW.get(src.get('arrow') or src.get('direction') or '', '→')
         text = f'{arrow} {name}'
         size = 19
         wdt = tw(text, size, True) + 18
@@ -550,9 +633,10 @@ def render_level(z: Zone, lvl, out_dir: Path):
             by = by0
         boxes.append((bx, by, bx + wdt, by + hgt))
         finds.append(dict(name=name, kind='Exit', x=e['x'], y=e['y'], ref=gridref(e['x'], e['y']), layer='exits'))
+        ink = TELE_COL if tele else PAL['exit_ink']
         ex_svg.append(f'<path class="L-exits" d="{rough.rect(bx, by, wdt, hgt, 6, seed=int(bx + by) % 50 + 1, amp=1.2)}" fill="{PAL["exit_fill"]}" '
-          f'stroke="{PAL["exit_ink"]}" stroke-width="2.2"/>')
-        ex_svg.append(f'<text class="L-exits" x="{bx + wdt / 2:.0f}" y="{by + 21:.0f}" font-size="{size}" font-weight="700" text-anchor="middle" fill="{PAL["exit_ink"]}">{escape(text)}</text>')
+          f'stroke="{ink}" stroke-width="2.2"/>')
+        ex_svg.append(f'<text class="L-exits" x="{bx + wdt / 2:.0f}" y="{by + 21:.0f}" font-size="{size}" font-weight="700" text-anchor="middle" fill="{ink}">{escape(text)}</text>')
 
     # getting around: teleporters (teal star) and floor links (lettered, same letter on both floors)
     tr_svg = []
@@ -570,6 +654,8 @@ def render_level(z: Zone, lvl, out_dir: Path):
             arrow = '↑' if mk.get('direction') == 'up' else '↓' if mk.get('direction') == 'down' else '↕'
             kindw = mk['category'] if mk['category'] not in ('Level connection',) else 'Way'
             tag = f"{kindw} {arrow} {short_tag(z, tgt)}" if tgt else (fit(mk['name'], 15, 220, True) if mk['category'] == 'Passage' else '')
+            if one_way(mk) and tag and 'one way' not in tag.lower():
+                tag += ' (one way)'
         boxes.append((X - R, Y - R, X + R, Y + R))
         finds.append(dict(id=mk.get('id'), name=(tag or mk['name']) if tele else mk['name'], kind=mk['category'], x=X, y=Y,
                           ref=gridref(X, Y), layer='travel', note=mk.get('note', '')))
@@ -597,15 +683,20 @@ def render_level(z: Zone, lvl, out_dir: Path):
             continue
         finds.append(dict(name=lb['name'], kind='Place', x=X, y=Y, ref=gridref(X, Y), layer='places'))
         big = lb['kind'] in ('district', 'zone', 'region') and lb.get('priority', 0) >= 60
-        size = 24 if big else 17
         text = lb['name']
-        wdt = tw(text, size)
-        b = (X - wdt / 2, Y - size, X + wdt / 2, Y + 4)
-        if hit(b):
-            continue
+        # landmarks matter for finding your way: try nearby spots and a smaller size before squeezing it in anyway
+        cands = [(size, X, Y + dy) for size in ((24, 19) if big else (17, 14)) for dy in (0, size + 6, -size - 6)]
+        for size, lx, ly in cands:
+            wdt = tw(text, size)
+            b = (lx - wdt / 2, ly - size, lx + wdt / 2, ly + 4)
+            if not hit(b):
+                break
+        else:
+            size, lx, ly = (19 if big else 14), X, Y
+            wdt = tw(text, size); b = (lx - wdt / 2, ly - size, lx + wdt / 2, ly + 4)
         boxes.append(b)
         style = 'font-style="italic" letter-spacing="1"' if big else ''
-        a(f'<text class="halo L-places" x="{X:.0f}" y="{Y:.0f}" font-size="{size}" text-anchor="middle" fill="{PAL["label"]}" {style}>{escape(text)}</text>')
+        a(f'<text class="halo L-places" x="{lx:.0f}" y="{ly:.0f}" font-size="{size}" text-anchor="middle" fill="{PAL["label"]}" {style}>{escape(text)}</text>')
 
     # numbered badges
     for c in clusters:
@@ -650,23 +741,33 @@ def render_level(z: Zone, lvl, out_dir: Path):
     a('</g>')
 
     a('<g class="L-legend">'); a(leg); a('</g>')
-    stamp = datetime.date.today().isoformat()
+    stamp = DRAWN or datetime.date.today().isoformat()
     a(f'<text x="{MARGIN}" y="{full_h - 12}" font-size="14" fill="{PAL["gridtxt"]}">'
-      f'Terrain traced from walk data; markers from the MnM Atlas community (mnmatlas.com) &amp; Monsters and Memories Wiki. '
-      f'Unofficial fan map · drawn {stamp} · dashed ring = approximate spot</text>')
+      f'{escape(footer_credit())} In the spirit of the classic EQ Atlas maps. Unofficial fan map · data of {stamp}</text>')
     a('</svg>')
 
     out_dir.mkdir(parents=True, exist_ok=True)
     fn = out_dir / f"{m['id']}{'--' + lid if lid and len(z.levels) > 1 else ''}.svg"
     svg_text = '\n'.join(out)
     ET.fromstring(svg_text)   # browsers only load strictly valid SVG as an image: fail loudly here instead
-    fn.write_text(svg_text, encoding='utf8')
+    write_atomic(fn, svg_text, if_changed=True)   # unchanged sheets keep their date, so their PNG/PDF are skipped
     ox, oy = MARGIN, HEADER_H + MARGIN
     for f in finds:
         f['x'] = round(f['x'] + ox, 1); f['y'] = round(f['y'] + oy, 1)
     return dict(file=fn.name, zone=m['id'], title=m['title'], level=lid, level_title=sub,
                 camps=sum(1 for c in clusters if c['g'] == 'camp'), entries=len(clusters), w=full_w, h=full_h,
                 map_box=[ox, oy, W, H], finds=finds)
+
+
+def footer_credit():
+    maps = sources.by_role('map')
+    marks = [s.get('name') or s['id'] for s in sources.by_role('markers') if (sources.cache_dir(s) / 'markers').exists()]
+    base = f"Terrain traced from {maps[0].get('name', 'MnM Atlas')} walk data; markers from its community" if maps else 'Fan-made terrain'
+    return base + (f' and {", ".join(marks)}' if marks else '') + '.'
+
+
+def one_way(mk):
+    return bool(mk.get('way')) or 'one way' in (mk.get('name', '') + ' ' + mk.get('note', '')).lower()
 
 
 def lvrange(mk):
@@ -703,6 +804,8 @@ def precompute_travel_legend(travel, z, gridref):
             arrow = '↑' if mk.get('direction') == 'up' else '↓' if mk.get('direction') == 'down' else '↕'
             kindw = mk['category'] if mk['category'] != 'Level connection' else 'Way'
             tag = f"{kindw} {arrow} {short_tag(z, tgt)}" if tgt else mk['name']
+            if one_way(mk) and 'one way' not in tag.lower():
+                tag += ' (one way)'
             sym, col = lab or TRAVEL.get(mk['category'], '•'), PAL['ink']
         rows.append((0 if tele else 1, lab or '', sym, col, tele, tag, gridref(t['x'], t['y'])))
     return sorted(rows, key=lambda r: (r[0], len(r[1]), r[1], r[6]))
@@ -724,7 +827,7 @@ def legend_rows(clusters, exits, z, gridref, portals, colw, outliers, travel_leg
                       f'<text x="{x + colw}" y="{y + 18}" font-size="14" text-anchor="end" fill="{PAL["gridtxt"]}">{ref}</text>'))
     if exits or travel_legend:
         head('Getting around', PAL['ink'])
-        for nm, ref in dict.fromkeys((exit_name((e.get('lb') or e['mk'])['name']), gridref(e['x'], e['y'])) for e in exits):
+        for nm, ref in dict.fromkeys((exit_label(e.get('lb') or e['mk'])[0], gridref(e['x'], e['y'])) for e in exits):
             t = escape(fit(nm, 15, colw - 90))
             R.append((22, False, lambda x, y, t=t, ref=ref:
                       f'<rect x="{x + 6}" y="{y + 3}" width="26" height="17" rx="3" fill="{PAL["exit_fill"]}" stroke="{PAL["exit_ink"]}" stroke-width="1.8"/>'
@@ -776,7 +879,8 @@ def legend_rows(clusters, exits, z, gridref, portals, colw, outliers, travel_leg
             ('out', '#b03a2e', 'Outlier: well above zone level'),
             ('square', GROUPS['npc'][0], 'NPC / vendor / trainer'), ('square', GROUPS['service'][0], 'Service (bank, inn, craft)'),
             ('travel', '', 'Stairs/ladder/lift (same letter on both floors)'), ('tele', TELE_COL, 'Teleporter'), ('water', PAL['water'], 'Water (swimmable)'),
-            ('rock', '', 'Cliffs / impassable'), ('approx', '', 'Dashed ring: approximate spot')]
+            ('rock', '', 'Cliffs / impassable'), ('approx', '', 'Dashed ring: approximate spot'),
+            ('area', GROUPS['camp'][0], 'Camp area (where it spreads)'), ('route', GROUPS['named'][0], 'Patrol route (roams)')]
     for shape, col, txt in keys:
         def f(x, y, shape=shape, col=col, txt=txt):
             cx, cy = x + 16, y + 12
@@ -788,7 +892,9 @@ def legend_rows(clusters, exits, z, gridref, portals, colw, outliers, travel_leg
                  'tele': f'<circle cx="{cx}" cy="{cy}" r="9" fill="{col}"/><text x="{cx}" y="{cy + 5}" font-size="12" font-weight="700" text-anchor="middle" fill="#fff">★</text>',
                  'water': f'<rect x="{cx - 12}" y="{cy - 8}" width="24" height="16" fill="{col}" stroke="{PAL["water_line"]}"/>',
                  'rock': f'<rect x="{cx - 12}" y="{cy - 8}" width="24" height="16" fill="#cfc4ad" stroke="{PAL["ink"]}"/><rect x="{cx - 12}" y="{cy - 8}" width="24" height="16" fill="url(#hr)"/>',
-                 'approx': f'<circle cx="{cx}" cy="{cy}" r="10" fill="none" stroke="{PAL["ink"]}" stroke-dasharray="3 2"/>'}[shape]
+                 'approx': f'<circle cx="{cx}" cy="{cy}" r="10" fill="none" stroke="{PAL["ink"]}" stroke-dasharray="3 2"/>',
+                 'area': f'<rect x="{cx - 12}" y="{cy - 8}" width="24" height="16" rx="5" fill="{col}" fill-opacity=".12" stroke="{col}" stroke-width="1.6" stroke-dasharray="5 3"/>',
+                 'route': f'<path d="M{cx - 13},{cy + 4}Q{cx},{cy - 10} {cx + 13},{cy + 4}" fill="none" stroke="{col}" stroke-width="3" stroke-dasharray="1 5" stroke-linecap="round"/>'}[shape]
             return g + f'<text x="{x + 38}" y="{y + 17}" font-size="15" fill="{PAL["ink"]}">{txt}</text>'
         R.append((26, False, f))
     return R
@@ -816,29 +922,58 @@ def flow_legend(rows, left, top, max_h):
     return '\n'.join(out), ncols, used + 20
 
 
+def setup(out):
+    """Per-process settings (each worker process loads them too)."""
+    global DRAWN
+    zj = Path(out) / 'zones.json'
+    if zj.exists():
+        ZMETA.update({z['id']: z for z in rjson(zj)['zones']})
+    cfg = sources._json(HERE.parent / 'atlas.config.json', {})
+    GRID.update(cfg.get('grid') or {})
+    DRAWN = os.environ.get('MNM_DATA_DATE', '')[:10]
+
+
+def render_zone(site, out, m):
+    res, log = [], []
+    z = Zone(site, m)
+    for lvl in z.levels:
+        try:
+            r = render_level(z, lvl, out)
+        except Exception as e:  # keep going on one bad sheet
+            log.append(f"FAIL {m['id']} {lvl['id']} {e!r}"); continue
+        if r:
+            res.append(r)
+            log.append(f"ok  {r['file']:45s} {r['entries']:4d} entries  {r['w']}x{r['h']}")
+        else:
+            log.append(f"skip {m['id']} {lvl['id']}")
+    return res, log
+
+
 def main():
     site, out = Path(sys.argv[1]), Path(sys.argv[2])
     want = set(sys.argv[3:])
     maps = rjson(site / 'data' / 'maps.json')['maps']
-    zj = out / 'zones.json'
-    if zj.exists():
-        ZMETA.update({z['id']: z for z in rjson(zj)['zones']})
-    index = []
-    for m in maps:
-        if m['id'] == 'world' or (want and m['id'] not in want):
-            continue
-        z = Zone(site, m)
-        for lvl in z.levels:
-            try:
-                r = render_level(z, lvl, out)
-            except Exception as e:  # keep going on one bad sheet
-                print('FAIL', m['id'], lvl['id'], repr(e)); continue
-            if r:
-                index.append(r)
-                print(f"ok  {r['file']:45s} {r['entries']:4d} entries  {r['w']}x{r['h']}")
-            else:
-                print('skip', m['id'], lvl['id'])
-    (out / 'index.json').write_text(json.dumps(index, indent=1, ensure_ascii=False), encoding='utf8')
+    setup(out)
+    todo = [m for m in maps if m['id'] != 'world' and (not want or m['id'] in want)]
+    workers = max(1, min(len(todo), (os.cpu_count() or 2) - 1, 6))
+    if workers > 1:
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(workers, initializer=setup, initargs=(out,)) as ex:
+            done = list(ex.map(render_zone, [site] * len(todo), [out] * len(todo), todo))
+    else:
+        done = [render_zone(site, out, m) for m in todo]
+    fresh = {}
+    for m, (res, log) in zip(todo, done):
+        print('\n'.join(log))
+        fresh[m['id']] = res
+    # a partial redraw (--zones) keeps every other zone's entry, so search and the item list stay complete
+    old = rjson(out / 'index.json') if want and (out / 'index.json').exists() else []
+    keep = {}
+    for r in old:
+        keep.setdefault(r['zone'], []).append(r)
+    keep.update(fresh)
+    index = [r for m in maps for r in keep.get(m['id'], [])]
+    write_atomic(out / 'index.json', json.dumps(index, indent=1, ensure_ascii=False))
 
 
 if __name__ == '__main__':

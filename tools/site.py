@@ -9,6 +9,7 @@ from html import escape
 
 STAMP = time.strftime('%Y%m%d%H%M%S')
 import sources as data_sources
+from fsutil import write_atomic, safe_url
 
 
 def credits(drop_sources):
@@ -31,11 +32,11 @@ LAYERS = [
     ('named', 'Named mobs', True), ('names', 'Named labels', True), ('outliers', 'Outlier flags', True),
     ('danger', 'Hazards', True), ('npc', 'NPCs & vendors', True), ('service', 'Services', True),
     ('misc', 'Secrets', True), ('travel', 'Teleporters & stairs', True), ('exits', 'Exits', True),
-    ('portals', 'Portals & Exodus', True), ('grid', 'Grid', True), ('compass', 'Compass', True), ('legend', 'Legend', True),
+    ('portals', 'Portals & Exodus', True), ('grid', 'Grid', True), ('coords', 'Game coordinates', True), ('compass', 'Compass', True), ('legend', 'Legend', True),
 ]
 PRESETS = {
     'All': [l for l, _, _ in LAYERS],
-    'Clean': ['exits', 'grid', 'compass'],
+    'Clean': ['exits', 'grid', 'coords', 'compass'],
     'Hunting': ['camp', 'levels', 'named', 'names', 'outliers', 'danger', 'exits', 'portals', 'grid', 'compass', 'legend'],
     'Town': ['places', 'npc', 'service', 'travel', 'exits', 'portals', 'grid', 'compass', 'legend'],
 }
@@ -80,6 +81,12 @@ th{font-size:15px;color:#8a7d62;position:sticky;top:0;background:#f4ecd6}
 @keyframes pulse{0%{r:18;opacity:1}100%{r:70;opacity:0}}
 .findring{fill:none;stroke:#e0251b;stroke-width:6;animation:pulse 1.2s ease-out 6}
 .finddot{fill:none;stroke:#e0251b;stroke-width:4}
+@media (max-width:760px){
+ header{padding:6px 10px;gap:6px 10px} h1{font-size:21px} h1 small{display:block;font-size:13px}
+ .meta,.hint,header>a{font-size:14px} .tabs a{padding:0 8px;font-size:14px} .btn{padding:0 9px}
+ .search{flex:1 1 100%} .search input{width:100%} .results{width:calc(100vw - 20px)}
+ .layers{top:auto;bottom:10px;right:10px;max-height:60vh} table{font-size:15px;margin:10px 8px} td,th{padding:3px 6px}
+}
 @page{margin:0}
 @media print{
  html,body{background:#f4ecd6;-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -107,8 +114,8 @@ function run(){
  for(const e of D){if(words.every(w=>e.h.includes(w))){const n=norm(e[1]);hits.push([n===q?0:n.startsWith(q)?1:n.includes(q)?2:3,e]);if(hits.length>600)break}}
  hits.sort((a,b)=>a[0]-b[0]||a[1][1].localeCompare(b[1][1]));
  res.innerHTML=hits.slice(0,40).map(([_,e])=>{
-  const c=col[e[0]]||'#6b6b6b',drops=(e[5]||[]).map(d=>`<a class="drop" href="${d[1]}">↳ dropped by ${esc(d[0])}</a>`).join('');
-  return `<a href="${e[3]}"><span class="k" style="background:${c}">${esc(e[0])}</span>${esc(e[1])}<span class="s">${esc(e[2])}</span></a>${drops}`}).join('')
+  const c=col[e[0]]||'#6b6b6b',drops=(e[5]||[]).map(d=>`<a class="drop" href="${esc(d[1])}">↳ dropped by ${esc(d[0])}</a>`).join('');
+  return `<a href="${esc(e[3])}"><span class="k" style="background:${c}">${esc(e[0])}</span>${esc(e[1])}<span class="s">${esc(e[2])}</span></a>${drops}`}).join('')
   ||'<a>No matches</a>';
  res.style.display='block';sel=-1}
 box.addEventListener('input',run);box.addEventListener('focus',run);
@@ -128,13 +135,28 @@ VIEWER_JS = r"""
 const v=document.getElementById('view'),sv=v.querySelector('svg');if(!sv)return;
 const vb=sv.viewBox.baseVal,NW=vb.width,NH=vb.height;let s=1,x=0,y=0,drag=null;
 sv.removeAttribute('width');sv.removeAttribute('height');
+// the map fills whatever is left below the header (which wraps to more lines on a phone)
+function size(){v.style.height=Math.max(240,innerHeight-v.getBoundingClientRect().top-2)+'px'}
+size();addEventListener('resize',size);
+function fitScale(){return Math.min(v.clientWidth/NW,v.clientHeight/NH)}
 function ap(){sv.style.width=(NW*s)+'px';sv.style.height=(NH*s)+'px';sv.style.left=x+'px';sv.style.top=y+'px'}
-function fitv(){s=Math.min(v.clientWidth/NW,v.clientHeight/NH);x=(v.clientWidth-NW*s)/2;y=0;ap()}
-function zoomAt(mx,my,k){x=mx-(mx-x)*k;y=my-(my-y)*k;s*=k;ap()}
+const box=(v.dataset.box||'').split(',').map(Number);
+function fitv(){const cw=v.clientWidth,ch=v.clientHeight;
+ if(innerWidth<760&&box.length===4&&box[2]){       // phone: fill the screen with the map itself, legend to the right
+  const pad=50;s=Math.min(cw/(box[2]+2*pad),ch/(box[3]+2*pad));x=(cw-box[2]*s)/2-box[0]*s;y=Math.max(4,(ch-box[3]*s)/2)-box[1]*s;return ap()}
+ s=fitScale();x=(cw-NW*s)/2;y=0;ap()}
+function zoomAt(mx,my,k){const n=Math.min(8,Math.max(fitScale()*.5,s*k));k=n/s;x=mx-(mx-x)*k;y=my-(my-y)*k;s=n;ap()}
 v.addEventListener('wheel',e=>{e.preventDefault();const r=v.getBoundingClientRect();zoomAt(e.clientX-r.left,e.clientY-r.top,e.deltaY<0?1.15:1/1.15)},{passive:false});
-v.addEventListener('pointerdown',e=>{if(e.target.closest('a'))return;drag=[e.clientX-x,e.clientY-y];v.setPointerCapture(e.pointerId);v.style.cursor='grabbing'});
-v.addEventListener('pointermove',e=>{if(drag){x=e.clientX-drag[0];y=e.clientY-drag[1];ap()}});
-v.addEventListener('pointerup',()=>{drag=null;v.style.cursor=''});v.addEventListener('dblclick',fitv);
+// one finger / mouse drags; two fingers pinch-zoom
+const pts=new Map();let pinch=null;
+function mid(){const [a,b]=[...pts.values()],r=v.getBoundingClientRect();return [(a[0]+b[0])/2-r.left,(a[1]+b[1])/2-r.top,Math.hypot(a[0]-b[0],a[1]-b[1])]}
+v.addEventListener('pointerdown',e=>{if(e.target.closest('a'))return;pts.set(e.pointerId,[e.clientX,e.clientY]);v.setPointerCapture(e.pointerId);
+ if(pts.size===2){pinch=mid();drag=null}else{drag=[e.clientX-x,e.clientY-y];v.style.cursor='grabbing'}});
+v.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId))return;pts.set(e.pointerId,[e.clientX,e.clientY]);
+ if(pinch&&pts.size===2){const m=mid();x+=m[0]-pinch[0];y+=m[1]-pinch[1];zoomAt(m[0],m[1],m[2]/(pinch[2]||1));pinch=m}
+ else if(drag){x=e.clientX-drag[0];y=e.clientY-drag[1];ap()}});
+function up(e){pts.delete(e.pointerId);pinch=null;if(pts.size===1){const p=[...pts.values()][0];drag=[p[0]-x,p[1]-y]}else drag=null;v.style.cursor=''}
+v.addEventListener('pointerup',up);v.addEventListener('pointercancel',up);v.addEventListener('dblclick',fitv);
 document.querySelectorAll('[data-zoom]').forEach(b=>b.onclick=()=>{const k=+b.dataset.zoom;if(!k)return fitv();zoomAt(v.clientWidth/2,v.clientHeight/2,k)});
 // layers (remembered between pages)
 const key='mnm-layers',LP=document.querySelector('.layers');
@@ -162,8 +184,12 @@ addEventListener('beforeprint',()=>{sv.style.cssText=''});addEventListener('afte
 """.replace('%ALL%', json.dumps([l for l, _, _ in LAYERS]))
 
 
+FONT_FACE = re.compile(r"@font-face\{[^}]*\}")
+
+
 def inline_svg(p):
-    return p.read_text(encoding='utf8')
+    # the page's own CSS loads the font; the copy embedded for stand-alone SVG/PNG/PDF use is dead weight here
+    return FONT_FACE.sub('', p.read_text(encoding='utf8'))
 
 
 def pills(z):
@@ -183,11 +209,31 @@ def page(title, head, body, viewer=False):
             f'{"<script>" + VIEWER_JS + "</script>" if viewer else ""}</body></html>')
 
 
+PAPERS = (('letter', 'Letter'), ('a4', 'A4'), ('tabloid', '11×17'), ('a3', 'A3'))
+OUT_DIR = Path('.')
+
+
+def pdf_links(stem):
+    """Links to the print PDFs that actually exist (a build with PDFs switched off has none)."""
+    return [(k, lab) for k, lab in PAPERS if (OUT_DIR / 'print' / f'{stem}.{k}.pdf').exists()]
+
+
 def tools_bar(stem):
-    pdfs = ''.join(f'<a href="print/{stem}.{k}.pdf">{lab}</a>' for k, lab in (('letter', 'Letter'), ('a4', 'A4'), ('tabloid', '11×17'), ('a3', 'A3')))
+    pdfs = ''.join(f'<a href="print/{stem}.{k}.pdf">{lab}</a>' for k, lab in pdf_links(stem))
+    png = f' <a href="{stem}.png">PNG</a>' if (OUT_DIR / f'{stem}.png').exists() else ''
     return ('<span class="noprint"><button class="btn" data-zoom="1.4">+</button> <button class="btn" data-zoom="0.7">−</button> '
             '<button class="btn" data-zoom="0">fit</button> <button class="btn" onclick="print()">print</button></span>'
-            f'<span class="tabs">PDF: {pdfs}</span><a href="{stem}.svg">SVG</a> <a href="{stem}.png">PNG</a>')
+            + (f'<span class="tabs">PDF: {pdfs}</span>' if pdfs else '') + f'<a href="{stem}.svg">SVG</a>{png}')
+
+
+def atlas_pdfs():
+    ks = pdf_links('atlas')
+    if not ks:
+        return ''
+    (k0, lab0), rest = ks[0], ks[1:]
+    more = ' · '.join(f'<a href="print/atlas.{k}.pdf">{lab}</a>' for k, lab in rest)
+    return (f'<a class="ov" href="print/atlas.{k0}.pdf">⎙ Whole atlas PDF ({lab0})</a>'
+            + (f' <span class="hint">also {more}</span>' if more else ''))
 
 
 def layer_panel(svg_text):
@@ -212,7 +258,8 @@ def find_xy(idx, d):
 
 
 def main(out):
-    out = Path(out)
+    global OUT_DIR
+    out = OUT_DIR = Path(out)
     idx = json.loads((out / 'index.json').read_text(encoding='utf8'))
     zones = {z['id']: z for z in json.loads((out / 'zones.json').read_text(encoding='utf8'))['zones']}
     dj = out / 'drops.json'
@@ -255,15 +302,13 @@ def main(out):
                 where.append([f"{d['mob']} — {d['zone_title']} {d['ref']}{(' · ' + d['levels']) if d.get('levels') else ''}",
                               f"{page_of.get(d['sheet'], d['zone'])}.html#find={xy}"])
         kind = 'Item' if e['kind'] == 'gear' else 'Material'
-        S.append([kind, e['name'], e['summary'] + (' · ' + ' '.join(e['flags']) if e['flags'] else ''), e['url'],
+        S.append([kind, e['name'], e['summary'] + (' · ' + ' '.join(e['flags']) if e['flags'] else ''), safe_url(e['url']),
                   ' '.join(d['mob'] for d in e['droppers']), where[:4]])
-    (out / 'search-index.js').write_text('window.MNM_SEARCH=' + json.dumps(S, ensure_ascii=False, separators=(',', ':')) + ';',
-                                         encoding='utf8')
+    write_atomic(out / 'search-index.js', 'window.MNM_SEARCH=' + json.dumps(S, ensure_ascii=False, separators=(',', ':')) + ';')
 
     # ---- overview page (inline so zone cards are clickable)
     head = '<h1>Zone connections</h1><a href="index.html">all zones</a> <a href="items.html">items</a>' + tools_bar('overview')
-    (out / 'overview.html').write_text(page('Zone connections', head, f'<div id="view">{inline_svg(out / "overview.svg")}</div>', viewer=True),
-                                       encoding='utf8')
+    write_atomic(out / 'overview.html', page('Zone connections', head, f'<div id="view">{inline_svg(out / "overview.svg")}</div>', viewer=True))
 
     # ---- zone pages
     for zid, sheets in by_zone.items():
@@ -281,17 +326,18 @@ def main(out):
             head = (f'<h1>{escape(r["title"])}</h1><span class="meta">{" · ".join(meta)} {pills(z)}</span>'
                     f'<span class="tabs">{tabs}</span><a href="index.html">all zones</a> <a href="overview.html">connections</a> '
                     f'<a href="items.html">items</a> ' + tools_bar(Path(r['file']).stem))
-            body = f'{layer_panel(svg_text)}<div id="view">{svg_text}</div>'
-            (out / f'{name}.html').write_text(page(r['title'], head, body, viewer=True), encoding='utf8')
+            mb = ','.join(str(round(v)) for v in r.get('map_box') or [])
+            body = f'{layer_panel(svg_text)}<div id="view" data-box="{mb}">{svg_text}</div>'
+            write_atomic(out / f'{name}.html', page(r['title'], head, body, viewer=True))
 
     # ---- items page
     rows = []
     for e in drops:
         ds = '<br>'.join(f'<a href="{page_of.get(d["sheet"], d["zone"])}.html#find={find_xy(idx, d)}">{escape(d["mob"])}</a> '
                          f'<span class="hint">{escape(d["zone_title"])} {d["ref"]}</span>' for d in e['droppers'] if d.get('sheet'))
-        also = ' '.join(f'<a class="hint" href="{escape(l["url"])}" title="{escape(l.get("name") or l["source"])}">[{escape(l["source"])}]</a>'
+        also = ' '.join(f'<a class="hint" href="{escape(safe_url(l["url"]))}" title="{escape(l.get("name") or l["source"])}">[{escape(l["source"])}]</a>'
                         for l in e.get('links', [])[1:])
-        rows.append(f'<tr data-k="{e["kind"]}"><td><a href="{e["url"]}">{escape(e["name"])}</a> {also}</td><td>{"Gear" if e["kind"] == "gear" else "Material"}</td>'
+        rows.append(f'<tr data-k="{e["kind"]}"><td><a href="{escape(safe_url(e["url"]))}">{escape(e["name"])}</a> {also}</td><td>{"Gear" if e["kind"] == "gear" else "Material"}</td>'
                     f'<td>{escape(e["summary"])}</td><td>{escape(" ".join(e["flags"]))}</td><td>{ds}</td></tr>')
     filt = ('<p style="margin:12px 20px 0"><button class="btn on" data-f="">All</button> <button class="btn" data-f="gear">Gear</button> '
             '<button class="btn" data-f="material">Materials</button> <span class="hint">Item names link to the wiki (other sources that have it in [brackets]); mob names jump to the spot on the map.</span></p>'
@@ -301,7 +347,7 @@ def main(out):
             f'<p class="credit">{WIKI_CREDIT}</p>')
     head = (f'<h1>Notable drops</h1><span class="meta">{sum(1 for e in drops if e["kind"] == "gear")} gear · '
             f'{sum(1 for e in drops if e["kind"] != "gear")} materials</span><a href="index.html">all zones</a>')
-    (out / 'items.html').write_text(page('Notable drops', head, body), encoding='utf8')
+    write_atomic(out / 'items.html', page('Notable drops', head, body))
 
     # ---- index
     rows = []
@@ -314,8 +360,7 @@ def main(out):
                     f'<td>{"" if z.get("mob_min") is None else str(z["mob_min"]) + "–" + str(z["mob_max"])}</td><td>{pills(z)}</td>'
                     f'<td>{floors if floors > 1 else ""}</td><td>{escape(", ".join(zones[l]["title"] for l in z["links"] if l in zones))}</td></tr>')
     body = ('<a class="ov" href="overview.html">→ Zone connection map</a> <a class="ov" href="items.html">→ Notable drops</a> '
-            '<a class="ov" href="print/atlas.letter.pdf">⎙ Whole atlas PDF</a> <span class="hint">also '
-            '<a href="print/atlas.a4.pdf">A4</a> · <a href="print/atlas.tabloid.pdf">11×17</a> · <a href="print/atlas.a3.pdf">A3</a></span>'
+            + atlas_pdfs() +
             '<table><tr><th>Zone</th><th>Type</th><th>Recommended Lv</th><th>Mob levels</th><th>Ports</th><th>Floors</th><th>Connects to</th></tr>'
             + ''.join(rows) + '</table><p class="credit">W = wizard portal · D = druid ring · E = wizard Exodus spot · '
             '* = estimated from mob levels. '
@@ -329,8 +374,7 @@ def main(out):
     if st.get('data_date'):
         fresh = (f'<span class="hint">map data from {escape(st["data_date"][:10])} · built {escape(st.get("built_at", "")[:16].replace("T", " "))}'
                  f' · last checked {escape(st.get("checked_at", st.get("built_at", ""))[:16].replace("T", " "))}</span>')
-    (out / 'index.html').write_text(page('MnM Titan: Monsters & Memories hand-drawn atlas', '<h1>MnM Titan <small>Monsters &amp; Memories hand-drawn atlas</small></h1>' + fresh, body),
-                                    encoding='utf8')
+    write_atomic(out / 'index.html', page('MnM Titan: Monsters & Memories hand-drawn atlas', '<h1>MnM Titan <small>Monsters &amp; Memories hand-drawn atlas</small></h1>' + fresh, body))
     print('site pages:', len(list(out.glob('*.html'))), '· search entries:', len(S))
 
 

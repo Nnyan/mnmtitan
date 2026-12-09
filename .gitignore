@@ -5,3 +5,4 @@ __pycache__/
 .venv/
 logs/
 atlas.config.json
+.build.lock

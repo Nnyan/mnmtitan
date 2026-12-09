@@ -8,6 +8,7 @@ import json, re, sys
 from pathlib import Path
 
 from sources import drop_adapters
+from fsutil import write_atomic, safe_url
 
 
 def clean_name(n):
@@ -64,7 +65,7 @@ def main(site, out, offline=False, wiki_online=True):
 
     table = {}
     for mob, v in loot.items():
-        mob_url = v['urls'][0][1]
+        mob_url = next((safe_url(u) for _, u in v['urls'] if safe_url(u)), '')
         for key in v['items']:
             recs = info.get(key) or []
             best = next((r for _, r in recs if r['kind']), None)
@@ -72,17 +73,17 @@ def main(site, out, offline=False, wiki_online=True):
                 continue
             e = table.get(key)
             if not e:
-                e = table[key] = dict(name=best['name'], url=best['url'], kind=best['kind'], summary=best['summary'],
-                                      flags=best['flags'], links=[dict(source=s['id'], name=s.get('name'), url=r['url'])
-                                                                  for s, r in recs if r.get('url')], droppers=[])
+                links = [dict(source=s['id'], name=s.get('name'), url=safe_url(r.get('url'))) for s, r in recs if safe_url(r.get('url'))]
+                e = table[key] = dict(name=best['name'], url=safe_url(best['url']) or (links[0]['url'] if links else ''),
+                                      kind=best['kind'], summary=best['summary'], flags=best['flags'], links=links, droppers=[])
             for sp in spots.get(norm(mob), [None]):
                 e['droppers'].append(dict(mob=mob, mob_url=mob_url, **(sp or {})))
     res = sorted(table.values(), key=lambda e: e['name'].lower())
     srcs = [dict(id=s['id'], name=s.get('name'), home=s.get('home'), license=s.get('license'),
                  license_url=s.get('license_url'), credit=s.get('credit')) for s in used]
-    (out / 'drops.json').write_text(json.dumps(dict(
+    write_atomic(out / 'drops.json', json.dumps(dict(
         source='; '.join(f"{s['name']} ({s.get('license') or 'see site'})" for s in srcs),
-        sources=srcs, items=res), ensure_ascii=False, indent=0), encoding='utf8')
+        sources=srcs, items=res), ensure_ascii=False, indent=0))
     g = sum(1 for e in res if e['kind'] == 'gear')
     print(f'drops: {len(loot)} named with loot · kept {g} gear + {len(res) - g} materials of {len(want)} items '
           f'· sources: {", ".join(s["id"] for s in used) or "none"}')

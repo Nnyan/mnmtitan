@@ -2,7 +2,7 @@
 
 Uses headless Microsoft Edge or Chrome (already on most machines).  Usage: python topdf.py <out dir> [paper ...]
 """
-import json, re, subprocess, sys, shutil, time
+import json, os, re, subprocess, sys, shutil, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -65,13 +65,15 @@ def print_pdf(html_path, pdf_path):
     import tempfile
     for attempt in range(2):
         prof = tempfile.mkdtemp(prefix='mnm-edge-')
-        Path(pdf_path).unlink(missing_ok=True)
+        tmp = Path(pdf_path).with_name('.' + Path(pdf_path).name + '.tmp.pdf')   # swapped in when complete
+        tmp.unlink(missing_ok=True)
         try:
             t0 = time.time()
             subprocess.run([BROWSER, '--headless=new', '--disable-gpu', '--no-pdf-header-footer', '--print-to-pdf-no-header',
-                            f'--user-data-dir={prof}', f'--print-to-pdf={pdf_path}', '--run-all-compositor-stages-before-draw',
+                            f'--user-data-dir={prof}', f'--print-to-pdf={tmp}', '--run-all-compositor-stages-before-draw',
                             '--virtual-time-budget=20000', html_path.as_uri()], capture_output=True, timeout=900)
-            if wait_for_file(Path(pdf_path), max(60, 900 - (time.time() - t0))):
+            if wait_for_file(tmp, max(60, 900 - (time.time() - t0))):
+                os.replace(tmp, pdf_path)
                 return True
         except subprocess.TimeoutExpired:
             pass
@@ -87,21 +89,32 @@ def main(out, papers):
     tmp.mkdir(parents=True, exist_ok=True)
     idx = json.loads((out / 'index.json').read_text(encoding='utf8'))
     sheets = [out / 'overview.svg'] + [out / r['file'] for r in sorted(idx, key=lambda r: (r['title'], r['file']))]
-    jobs = []
+    every = '--all' in sys.argv
+
+    def stale(pdf, svgs):           # only redo PDFs whose sheets changed since they were made
+        return every or not pdf.exists() or any(pdf.stat().st_mtime < s.stat().st_mtime for s in svgs)
+    jobs, skipped = [], 0
     for paper in papers:
         for sv in sheets:
+            pdf = pdir / f'{sv.stem}.{paper}.pdf'
+            if not stale(pdf, [sv]):
+                skipped += 1; continue
             h = tmp / f'{sv.stem}.{paper}.html'
             h.write_text(html_for([sv], paper), encoding='utf8')
-            jobs.append((h, pdir / f'{sv.stem}.{paper}.pdf'))
-        h = tmp / f'atlas.{paper}.html'
-        h.write_text(html_for(sheets, paper), encoding='utf8')
-        jobs.append((h, pdir / f'atlas.{paper}.pdf'))
+            jobs.append((h, pdf))
+        pdf = pdir / f'atlas.{paper}.pdf'
+        if stale(pdf, sheets):
+            h = tmp / f'atlas.{paper}.html'
+            h.write_text(html_for(sheets, paper), encoding='utf8')
+            jobs.append((h, pdf))
+        else:
+            skipped += 1
     with ThreadPoolExecutor(3) as ex:
         ok = list(ex.map(lambda j: print_pdf(*j), jobs))
     shutil.rmtree(tmp, ignore_errors=True)
     bad = [j[1].name for j, k in zip(jobs, ok) if not k]
-    print(f'{sum(ok)} PDFs written to {pdir}' + (f'; failed: {bad}' if bad else ''))
+    print(f'{sum(ok)} PDFs written to {pdir}, {skipped} unchanged' + (f'; failed: {bad}' if bad else ''))
 
 
 if __name__ == '__main__':
-    main(sys.argv[1], sys.argv[2:] or list(PAPERS))
+    main(sys.argv[1], [a for a in sys.argv[2:] if not a.startswith('--')] or list(PAPERS))

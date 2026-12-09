@@ -4,6 +4,7 @@ Recommended levels: Monsters and Memories Wiki zone index (cross-checked with co
 Mob levels: computed from MnM Atlas camp / named markers. Connections: atlas exit labels + wiki/cogm lists.
 """
 import json, re, os, glob, sys
+from fsutil import write_atomic
 from pathlib import Path
 
 # id: (type, recommended range or None, region)   type: city | outdoor | dungeon
@@ -98,7 +99,7 @@ def main(site, out):
         z.pop('_lv', None)
     edges = [dict(a=sorted(l)[0], b=sorted(l)[1], boat=l in BOAT, planned=bool(l & PLANNED)) for l in links]
     out.mkdir(parents=True, exist_ok=True)
-    (out / 'zones.json').write_text(json.dumps(dict(zones=list(zones.values()), edges=edges), indent=1, ensure_ascii=False), encoding='utf8')
+    write_atomic(out / 'zones.json', json.dumps(dict(zones=list(zones.values()), edges=edges), indent=1, ensure_ascii=False))
     for z in zones.values():
         pk = ','.join(sorted({p['kind'] for p in z['portals']}))
         print(f"{z['id']:22s} {z['type']:8s} rec {str(z['recommended']):7s} mobs {z['mob_min']}-{z['mob_max']}  portals[{pk}]  -> {len(z['links'])}")

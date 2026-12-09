@@ -133,13 +133,25 @@ You can also print straight from a zone page with the *print* button (the page s
 * **Purple double diamonds**: named mobs, with the name and level written beside them.
 * **Red `!`**: an outlier, a mob well above the zone's recommended level. Outliers are also listed in the legend.
 * **W / D / E medallions**: wizard portal landing, druid ring, wizard Exodus spot.
-* **Teal ★**: teleporter, with its destination in the pill.
+* **Teal ★**: teleporter (pad or teleporter NPC), with its destination in the pill.
+* **Dashed tinted outlines**: camp areas, where a camp spreads out. **Dotted lines**: patrol routes of mobs or
+  NPCs that roam.
+* **Place names**: districts, buildings and landmarks; every one is on the map (smaller if space is tight) and in
+  the search.
 * **Lettered circles**: stairs, ladders and lifts. The same letter marks both ends, so **A** on Floor 1 is
   **A** on Floor 2.
 * **Boxed callouts**: zone lines and dungeon entrances. They are also listed under *Getting around*.
 * **Grid**: A–H across and 1–n down. Every legend entry gives its square, e.g. `D3`.
+* **Game coordinates** (optional, off by default): Monsters & Memories doesn't show players their position today,
+  but if it ever does, add `"grid": {"game_coords": true, "step": 500}` to `atlas.config.json`. Every sheet then
+  gets a dotted grid labelled in game units (its own *Game coordinates* layer). The positions come from the
+  MnM Atlas projection, so treat them as approximate until checked in game.
 * Green bands show elevation, hatched grey-brown shows cliffs and impassable ground, and blue shows swimmable water.
   A dashed ring means the spot is approximate.
+
+Builds only redo what changed: unchanged sheets keep their SVG, PNG and PDFs (add `--all` to `tools/topng.py` or
+`tools/topdf.py` to force them). Files are swapped in whole, so a server never shows a half-built page, and only
+one build or update runs at a time (`.build.lock`).
 
 ## Adding missing spots
 
