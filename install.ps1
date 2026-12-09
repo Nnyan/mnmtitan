@@ -164,7 +164,7 @@ $cfg | Add-Member -Force png ([bool]$Browser)
 if (-not $cfg.PSObject.Properties['papers']) { $cfg | Add-Member papers @('letter', 'a4', 'tabloid', 'a3') }
 if (-not $cfg.PSObject.Properties['drops']) { $cfg | Add-Member drops $true }
 if ($WikiSync) { $cfg | Add-Member -Force wiki_push ([pscustomobject]@{ target = $WikiSync; key = ($WikiSyncKey.Replace('\', '/')) }) }
-$cfg | ConvertTo-Json | Set-Content $cfgPath -Encoding utf8
+[IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))   # no BOM
 Say "Saved $cfgPath (PDFs: $wantPdf)"
 
 # ------------------------------------------------------------------ first build

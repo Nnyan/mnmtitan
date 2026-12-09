@@ -81,7 +81,7 @@ def exit_name(n):
 
 
 def rjson(p):
-    return json.loads(Path(p).read_text(encoding='utf8'))
+    return json.loads(Path(p).read_text(encoding='utf-8-sig'))   # extras/*.json may be saved with a BOM
 
 
 def short_level(title_or_id):

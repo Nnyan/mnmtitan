@@ -64,7 +64,7 @@ def py(script, *args):
 
 def load_json(p, default):
     try:
-        return json.loads(Path(p).read_text(encoding='utf8'))
+        return json.loads(Path(p).read_text(encoding='utf-8-sig'))   # -sig: Windows PowerShell/Notepad add a BOM
     except Exception:
         return default
 
