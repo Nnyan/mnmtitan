@@ -50,7 +50,16 @@ build. To update by hand, use the **Update MnM Titan now** shortcut or run `.ven
 ### Hosting on a server
 
 The wiki shows many datacenter IPs a "checking your connection" page instead of its API, so a server may not be
-able to refresh the drop data itself. In that case let a home PC fetch the wiki and send the cache over SSH:
+able to refresh the drop data itself. In that case let one or more home computers fetch the wiki and send the
+cache over SSH. The installers set this up:
+
+* **Server:** `./install.sh --wiki-offline`
+* **Each sending computer:** `install.cmd -WikiSync atlas@server -WikiSyncServerDir /home/atlas/mnmtitan` on
+  Windows, or `./install.sh --wiki-sync=atlas@server --wiki-sync-dir=/home/atlas/mnmtitan` on macOS/Linux. It
+  creates a key, schedules a weekly send (Sundays 05:00), and prints the one line to add on the server. Add
+  `-SkipBuild -NoSchedule -NoShortcut` (or `--skip-build --no-schedule`) to a computer that's already installed.
+
+The server keeps whichever cache is newest, so several computers can send. What the installers do, by hand:
 
 * **On the server**, set `"wiki_online": false` in `atlas.config.json`, and add a key for the sync to the atlas
   user's `~/.ssh/authorized_keys`, locked to the receiver so it can do nothing else:

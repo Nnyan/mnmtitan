@@ -126,7 +126,7 @@ def push_wiki(cfg):
     say(f'Sending the wiki cache to {p["target"]}.')
     with open(WIKI_CACHE, 'rb') as f:
         r = run('ssh', *(['-i', key] if key else []), '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes',
-                '-o', 'ConnectTimeout=30', p['target'], check=False, stdin=f)
+                '-o', 'ConnectTimeout=30', '-o', 'StrictHostKeyChecking=accept-new', p['target'], check=False, stdin=f)
     say('Wiki cache sent.' if r.returncode == 0 else f'Sending the wiki cache failed ({r.returncode}).')
     return r.returncode == 0
 

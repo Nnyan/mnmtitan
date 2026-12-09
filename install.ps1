@@ -11,6 +11,8 @@
   .\install.cmd                 # normal install (double-click install.cmd)
   .\install.ps1 -Yes -NoPdf     # unattended, skip print PDFs
   .\install.ps1 -Uninstall      # remove the scheduled task and shortcuts
+  .\install.ps1 -WikiSync mnmtitan@203.0.113.5 -WikiSyncServerDir /home/mnmtitan/mnmtitan
+                                # also send this PC's wiki cache to a server weekly (see README, Hosting)
 #>
 [CmdletBinding()]
 param(
@@ -20,12 +22,18 @@ param(
   [switch]$NoShortcut,     # don't add Desktop / Start menu shortcuts
   [switch]$SkipBuild,      # set everything up but don't build yet
   [string]$UpdateTime = '06:30',
+  [string]$WikiSync,                                        # user@server to send the wiki cache to weekly
+  [string]$WikiSyncServerDir = '~/mnmtitan',                # the project folder on that server
+  [string]$WikiSyncKey = (Join-Path $HOME '.ssh\mnmtitan_wiki_sync'),
+  [string]$WikiSyncDay = 'Sunday',
+  [string]$WikiSyncTime = '05:00',
   [switch]$Uninstall
 )
 $ErrorActionPreference = 'Stop'
 $Root = $PSScriptRoot
 Set-Location $Root
 $TaskName = 'MnM Titan update'
+$SyncTask = 'MnM Titan wiki sync'
 $StartMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'MnM Titan'
 $DesktopLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'MnM Titan.lnk'
 $Venv = Join-Path $Root '.venv'
@@ -59,8 +67,10 @@ function Winget-Install($id, $what) {
 # ------------------------------------------------------------------ uninstall
 if ($Uninstall) {
   Step 'Removing MnM Titan scheduled task and shortcuts'
-  if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
-    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false; Say 'Scheduled update removed.'
+  foreach ($t in $TaskName, $SyncTask) {
+    if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) {
+      Unregister-ScheduledTask -TaskName $t -Confirm:$false; Say "Scheduled task '$t' removed."
+    }
   }
   foreach ($p in @($DesktopLnk, $StartMenu)) { if (Test-Path $p) { Remove-Item $p -Recurse -Force; Say "Removed $p" } }
   if (Ask "Also delete the built maps, downloaded data and Python environment (out, src, .venv, logs)?" $false) {
@@ -153,6 +163,7 @@ $cfg | Add-Member -Force pdf $wantPdf
 $cfg | Add-Member -Force png ([bool]$Browser)
 if (-not $cfg.PSObject.Properties['papers']) { $cfg | Add-Member papers @('letter', 'a4', 'tabloid', 'a3') }
 if (-not $cfg.PSObject.Properties['drops']) { $cfg | Add-Member drops $true }
+if ($WikiSync) { $cfg | Add-Member -Force wiki_push ([pscustomobject]@{ target = $WikiSync; key = ($WikiSyncKey.Replace('\', '/')) }) }
 $cfg | ConvertTo-Json | Set-Content $cfgPath -Encoding utf8
 Say "Saved $cfgPath (PDFs: $wantPdf)"
 
@@ -198,6 +209,48 @@ if (-not $NoSchedule) {
   Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $daily, $logon -Settings $settings -Principal $principal `
     -Description 'Checks the MnM Atlas map data, the Monsters and Memories Wiki and this project for updates, and rebuilds the atlas if anything changed.' -Force | Out-Null
   Say "Scheduled task '$TaskName' added (Task Scheduler > Task Scheduler Library)." 'Green'
+}
+
+# ------------------------------------------------------------------ weekly wiki sync to a server
+if ($WikiSync) {
+  Step "Setting up the weekly wiki sync to $WikiSync ($WikiSyncDay $WikiSyncTime)"
+  $sshKeygen = (Get-Command ssh-keygen -ErrorAction SilentlyContinue).Source
+  if (-not $sshKeygen -or -not (Get-Command ssh -ErrorAction SilentlyContinue)) {
+    throw "The OpenSSH client is missing. Add it in Settings > System > Optional features > 'OpenSSH Client', then run this again."
+  }
+  if (-not (Test-Path $WikiSyncKey)) {
+    New-Item -ItemType Directory -Force (Split-Path $WikiSyncKey) | Out-Null
+    # Start-Process keeps the empty passphrase ("") intact in both Windows PowerShell and PowerShell 7
+    $kg = Start-Process $sshKeygen -ArgumentList "-t ed25519 -N `"`" -C mnmtitan-wiki-sync@$env:COMPUTERNAME -f `"$WikiSyncKey`" -q" `
+      -NoNewWindow -Wait -PassThru
+    if ($kg.ExitCode) { throw 'Could not create the SSH key.' }
+    Say "Created key $WikiSyncKey"
+  }
+  $pub = (Get-Content "$WikiSyncKey.pub" -Raw).Trim()
+  $action = New-ScheduledTaskAction -Execute $VPyw -Argument "`"$Rootuild.py`" --wiki-sync --log" -WorkingDirectory $Root
+  $weekly = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $WikiSyncDay -At $WikiSyncTime
+  $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 1) -MultipleInstances IgnoreNew
+  $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
+  Register-ScheduledTask -TaskName $SyncTask -Action $action -Trigger $weekly -Settings $settings -Principal $principal `
+    -Description "Refreshes the Monsters and Memories Wiki cache and sends it to $WikiSync." -Force | Out-Null
+  Say "Scheduled task '$SyncTask' added." 'Green'
+  if (-not $NoShortcut) {
+    New-Item -ItemType Directory -Force $StartMenu | Out-Null
+    $l = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $StartMenu 'Send wiki data to server now.lnk'))
+    $l.TargetPath = $VPy; $l.Arguments = "`"$Rootuild.py`" --wiki-sync"; $l.WorkingDirectory = $Root; $l.Save()
+  }
+  Write-Host ''
+  Say 'One step on the server: add this line to the atlas user''s ~/.ssh/authorized_keys' 'Yellow'
+  Say '(it lets this key send the wiki cache and nothing else):' 'Yellow'
+  Write-Host ''
+  Write-Host "command=`"$WikiSyncServerDir/.venv/bin/python $WikiSyncServerDir/tools/receive_wiki_cache.py`",restrict $pub"
+  Write-Host ''
+  Say 'and set "wiki_online": false in the server''s atlas.config.json.' 'Yellow'
+  if (-not $Yes -and (Ask 'Is the key on the server already? Send the wiki cache now to test?' $false)) {
+    & $VPy (Join-Path $Root 'build.py') --wiki-sync
+    if ($LASTEXITCODE) { Say 'The test send failed; see above. The weekly task will keep trying.' 'Yellow' } else { Say 'Sent.' 'Green' }
+  }
 }
 
 Write-Host ''

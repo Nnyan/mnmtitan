@@ -4,6 +4,9 @@
 #   ./install.sh               normal install
 #   ./install.sh --yes --no-pdf  unattended, skip print PDFs
 #   ./install.sh --uninstall   remove the daily update job (and optionally the built files)
+#   ./install.sh --wiki-sync=user@server --wiki-sync-dir=/home/user/mnmtitan
+#                              also send this computer's wiki cache to a server weekly (README: Hosting)
+#   ./install.sh --wiki-offline  on a server the wiki won't answer: use the cache other computers send
 #
 # Checks for Python 3.10+, Git and Chrome/Chromium/Edge (offers to install what's missing with Homebrew, apt, dnf
 # or pacman), creates a private Python environment in .venv, builds the atlas, and adds a daily cron job that
@@ -12,13 +15,18 @@ set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(pwd)"
 YES=0; NOPDF=0; NOSCHED=0; SKIPBUILD=0; UNINSTALL=0; UPDATE_TIME="30 6"
+WIKISYNC=""; WIKISYNC_DIR="~/mnmtitan"; WIKISYNC_KEY="$HOME/.ssh/mnmtitan_wiki_sync"; WIKIOFFLINE=0
 for a in "$@"; do
   case "$a" in
     --yes|-y) YES=1 ;; --no-pdf) NOPDF=1 ;; --no-schedule) NOSCHED=1 ;; --skip-build) SKIPBUILD=1 ;;
-    --uninstall) UNINSTALL=1 ;; *) echo "Unknown option: $a"; exit 2 ;;
+    --uninstall) UNINSTALL=1 ;; --wiki-offline) WIKIOFFLINE=1 ;;
+    --wiki-sync=*) WIKISYNC="${a#*=}" ;; --wiki-sync-dir=*) WIKISYNC_DIR="${a#*=}" ;;
+    --wiki-sync-key=*) WIKISYNC_KEY="${a#*=}" ;;
+    *) echo "Unknown option: $a"; exit 2 ;;
   esac
 done
 CRON_TAG="# mnmtitan-update"
+SYNC_TAG="# mnmtitan-wiki-sync"
 
 say()  { printf '%s\n' "$*"; }
 step() { printf '\n\033[36m== %s\033[0m\n' "$*"; }
@@ -39,7 +47,7 @@ pkg_install() { # pkg_install <brew> <apt> <dnf> <pacman>
 
 if [ "$UNINSTALL" = 1 ]; then
   step "Removing the daily update job"
-  (crontab -l 2>/dev/null | grep -v "$CRON_TAG") | crontab - || true
+  (crontab -l 2>/dev/null | grep -v -e "$CRON_TAG" -e "$SYNC_TAG") | crontab - || true
   ok "Removed."
   if ask "Also delete the built maps, downloaded data and Python environment (out, src, .venv, logs)?" n; then
     rm -rf out src .venv logs; ok "Deleted."
@@ -106,12 +114,14 @@ step "Settings"
 WANTPDF=true; [ "$NOPDF" = 1 ] && WANTPDF=false
 if [ "$NOPDF" = 0 ] && [ "$YES" = 0 ]; then ask "Make print-ready PDFs too? (adds 20-40 minutes to each full rebuild)" y || WANTPDF=false; fi
 WANTPNG=true; [ -z "$BROWSER" ] && WANTPNG=false
-.venv/bin/python - "$WANTPDF" "$WANTPNG" <<'EOF'
+.venv/bin/python - "$WANTPDF" "$WANTPNG" "$WIKIOFFLINE" "$WIKISYNC" "$WIKISYNC_KEY" <<'EOF'
 import json, sys, pathlib
 p = pathlib.Path('atlas.config.json')
 c = json.loads(p.read_text()) if p.exists() else {}
 c['pdf'] = sys.argv[1] == 'true'; c['png'] = sys.argv[2] == 'true'
 c.setdefault('papers', ['letter', 'a4', 'tabloid', 'a3']); c.setdefault('drops', True)
+if sys.argv[3] == '1': c['wiki_online'] = False
+if sys.argv[4]: c['wiki_push'] = {'target': sys.argv[4], 'key': sys.argv[5]}
 p.write_text(json.dumps(c, indent=1))
 EOF
 say "Saved atlas.config.json (PDFs: $WANTPDF)"
@@ -128,6 +138,29 @@ if [ "$NOSCHED" = 0 ]; then
   LINE="$UPDATE_TIME * * * cd \"$ROOT\" && \"$ROOT/.venv/bin/python\" build.py --update --log $CRON_TAG"
   { crontab -l 2>/dev/null | grep -v "$CRON_TAG" || true; echo "$LINE"; } | crontab -   # empty crontab is fine
   ok "Added to your crontab (see: crontab -l). Log: $ROOT/logs/update.log"
+fi
+
+if [ -n "$WIKISYNC" ]; then
+  step "Setting up the weekly wiki sync to $WIKISYNC (Sundays 05:00)"
+  command -v ssh >/dev/null && command -v ssh-keygen >/dev/null || { warn "ssh / ssh-keygen are missing; install the OpenSSH client and run this again."; exit 1; }
+  if [ ! -f "$WIKISYNC_KEY" ]; then
+    mkdir -p "$(dirname "$WIKISYNC_KEY")"
+    ssh-keygen -t ed25519 -N "" -C "mnmtitan-wiki-sync@$(hostname)" -f "$WIKISYNC_KEY" -q
+    ok "Created key $WIKISYNC_KEY"
+  fi
+  LINE="0 5 * * 0 cd \"$ROOT\" && \"$ROOT/.venv/bin/python\" build.py --wiki-sync --log $SYNC_TAG"
+  { crontab -l 2>/dev/null | grep -v "$SYNC_TAG" || true; echo "$LINE"; } | crontab -
+  ok "Added to your crontab."
+  say ""
+  warn "One step on the server: add this line to the atlas user's ~/.ssh/authorized_keys"
+  warn "(it lets this key send the wiki cache and nothing else):"
+  say ""
+  say "command=\"$WIKISYNC_DIR/.venv/bin/python $WIKISYNC_DIR/tools/receive_wiki_cache.py\",restrict $(cat "$WIKISYNC_KEY.pub")"
+  say ""
+  warn "and run the server's installer with --wiki-offline (or set \"wiki_online\": false in its atlas.config.json)."
+  if [ "$YES" = 0 ] && ask "Is the key on the server already? Send the wiki cache now to test?" n; then
+    .venv/bin/python build.py --wiki-sync && ok "Sent." || warn "The test send failed; see above. The weekly job will keep trying."
+  fi
 fi
 
 if [ "$(uname)" = Linux ]; then
