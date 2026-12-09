@@ -126,7 +126,7 @@ if [ "$NOSCHED" = 0 ]; then
   step "Scheduling a daily update check (06:30)"
   mkdir -p logs
   LINE="$UPDATE_TIME * * * cd \"$ROOT\" && \"$ROOT/.venv/bin/python\" build.py --update --log $CRON_TAG"
-  (crontab -l 2>/dev/null | grep -v "$CRON_TAG"; echo "$LINE") | crontab -
+  { crontab -l 2>/dev/null | grep -v "$CRON_TAG" || true; echo "$LINE"; } | crontab -   # empty crontab is fine
   ok "Added to your crontab (see: crontab -l). Log: $ROOT/logs/update.log"
 fi
 
