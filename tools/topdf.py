@@ -2,7 +2,7 @@
 
 Uses headless Microsoft Edge or Chrome (already on most machines).  Usage: python topdf.py <out dir> [paper ...]
 """
-import json, re, subprocess, sys, shutil
+import json, re, subprocess, sys, shutil, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -14,6 +14,21 @@ BROWSER = next((p for p in [r'C:\Program Files (x86)\Microsoft\Edge\Application\
                             '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
                             shutil.which('google-chrome'), shutil.which('chromium'), shutil.which('chromium-browser'),
                             shutil.which('msedge')] if p and Path(p).exists()), None)
+
+
+
+def wait_for_file(path, timeout):
+    """Newer Edge builds hand the job to a background process and return at once, so the file shows up a little
+    later. Wait until it exists and its size has stopped changing."""
+    end, last = time.time() + timeout, -1
+    while time.time() < end:
+        size = path.stat().st_size if path.exists() else 0
+        if size > 0 and size == last:
+            return True
+        last = size
+        time.sleep(1)
+    return False
+
 
 CSS = """html,body{margin:0;padding:0;background:#f4ecd6;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .sheet{width:100vw;height:100vh;display:flex;align-items:center;justify-content:center;overflow:hidden;break-after:page}
@@ -50,11 +65,13 @@ def print_pdf(html_path, pdf_path):
     import tempfile
     for attempt in range(2):
         prof = tempfile.mkdtemp(prefix='mnm-edge-')
+        Path(pdf_path).unlink(missing_ok=True)
         try:
+            t0 = time.time()
             subprocess.run([BROWSER, '--headless=new', '--disable-gpu', '--no-pdf-header-footer', '--print-to-pdf-no-header',
                             f'--user-data-dir={prof}', f'--print-to-pdf={pdf_path}', '--run-all-compositor-stages-before-draw',
                             '--virtual-time-budget=20000', html_path.as_uri()], capture_output=True, timeout=900)
-            if pdf_path.exists() and pdf_path.stat().st_size > 0:
+            if wait_for_file(Path(pdf_path), max(60, 900 - (time.time() - t0))):
                 return True
         except subprocess.TimeoutExpired:
             pass

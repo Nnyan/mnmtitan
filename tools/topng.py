@@ -3,7 +3,7 @@ import json, re, subprocess, sys, tempfile, shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from topdf import BROWSER
+from topdf import BROWSER, wait_for_file
 
 
 def shoot(svg: Path, scale=1):
@@ -15,11 +15,12 @@ def shoot(svg: Path, scale=1):
     try:
         for attempt in range(2):
             prof = tempfile.mkdtemp(prefix='mnm-edge-')
+            png.unlink(missing_ok=True)        # so an old PNG can't pass for a new one
             try:
                 subprocess.run([BROWSER, '--headless=new', '--disable-gpu', '--hide-scrollbars', f'--user-data-dir={prof}',
                                 f'--window-size={w},{h}', f'--force-device-scale-factor={scale}',
                                 f'--screenshot={png}', html.as_uri()], capture_output=True, timeout=180)
-                if png.exists() and png.stat().st_size > 0:
+                if wait_for_file(png, 120):
                     return True
             except subprocess.TimeoutExpired:
                 pass
@@ -27,7 +28,10 @@ def shoot(svg: Path, scale=1):
                 shutil.rmtree(prof, ignore_errors=True)
         return False
     finally:
-        html.unlink(missing_ok=True)
+        try:
+            html.unlink(missing_ok=True)
+        except OSError:            # the browser can hold it a moment longer on Windows
+            pass
 
 
 def main(out, files):

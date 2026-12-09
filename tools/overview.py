@@ -1,25 +1,46 @@
-"""Hand-drawn zone connection map: every zone as a card (levels, portals), every zone line as a pencil link.
+"""Hand-drawn zone connection map laid out like the real world map.
 
-Surface zones sit where the MnM Atlas world map puts them; dungeons and unmapped zones are placed next to the zones
-they connect to. The Deep is drawn as a second panel below.  Usage: python overview.py <mnmatlas dir> <out dir>
+Every charted zone is drawn as its true outline from the MnM Atlas world map (with its name, recommended level and
+port spots inside), zone lines sit on the borders where you cross, dungeons hang off a door at their real entrance,
+and boat routes run along the coast. The Deep is drawn as a second panel below.
+
+    python overview.py <mnmatlas dir> <out dir>
 """
-import json, math, random, sys, base64, datetime
+import json, math, sys, base64, datetime
 from pathlib import Path
 from html import escape
 import numpy as np
+from shapely.geometry import Polygon, Point, box
+from shapely.ops import unary_union, nearest_points, polylabel
 
 from render import PAL, FONTS, tw, PORTAL
 import rough
 
-CW, CH = 250, 84            # card size
 TYPE_COL = {'city': '#ead9b5', 'outdoor': '#d3e4b9', 'dungeon': '#d6cfc2'}
 TYPE_EDGE = {'city': '#8a6a35', 'outdoor': '#5d7d3c', 'dungeon': '#5d5446'}
+SEA = '#cfdde0'
 PANEL_W = 2300
+MARGIN = 70
+CW, CH = 236, 68                       # dungeon / small-zone card
+BOAT_COL, DEEP_COL, ZL_COL = '#3f7fa0', '#6a4f8a', '#7a3b22'
+
+# Provinces, after the wiki's Zone Connection Map (everything else on the surface is Szuur)
+CALAFREY = {'evershade-weald', 'faelindral', 'keepers-bight', 'scarwood', 'fields-of-the-lost', 'glinting-hollow',
+            'ashenhold', 'blacktide-bay', 'sunken-resort'}
+# Boat stops on the wiki's Zone Connection Map: links between these that don't share a border are sailed
+BOAT_STOPS = {'keepers-bight', 'shallow-shoals', 'night-harbor'}
+# Zones the world map has no outline or entrance for: (zone they hang off, preferred direction in degrees, 0 = east)
+NO_GEOMETRY = {'fields-of-the-lost': ('scarwood', 0), 'undead-keep': ('glass-flats', 20),
+               'night-harbor-sewers': ('night-harbor', 90)}
 
 
-def centroid(poly):
-    a = np.asarray(poly, float)
-    return a[:, 0].mean(), a[:, 1].mean()
+def seed_of(s):
+    return sum(map(ord, s)) % 97 + 1
+
+
+def poly_path(poly, tf, seed, amp=2.2):
+    pts = [tf(x, y) for x, y in poly.exterior.coords]
+    return rough.path(rough.jitter(pts, seed, amp, 60, 9))
 
 
 def main(site, out):
@@ -27,216 +48,371 @@ def main(site, out):
     meta = json.loads((out / 'zones.json').read_text(encoding='utf8'))
     zones = {z['id']: z for z in meta['zones']}
     edges = meta['edges']
-    anchor = {}
-    for f, region in (('zones.json', 'surface'), ('deep-zones.json', 'deep')):
-        d = json.loads((site / 'data/world' / f).read_text(encoding='utf8'))
-        for z in d['zones']:
-            zid = z.get('toMap') or z['id']
-            if zid in zones and z.get('polygon'):
-                anchor[zid] = centroid(z['polygon'])
-    labels = json.loads((site / 'data/world/labels.json').read_text(encoding='utf8'))
-    for l in (labels['labels'] if isinstance(labels, dict) else labels):
-        zid = l.get('toMap') or l.get('id')
-        if zid in zones and zid not in anchor and 'x' in l:
-            anchor[zid] = (l['x'], l['y'])
+    W_ = site / 'data/world'
 
-    # ---- layout per region
-    pos = {}
-    panels = {}
+    def load(f):
+        return json.loads((W_ / f).read_text(encoding='utf8'))
+
+    polys, doors, labels = {}, {}, {}
+    for f in ('zones.json', 'deep-zones.json'):
+        for q in load(f)['zones']:
+            zid = q.get('toMap') or q['id']
+            if zid in zones and q.get('polygon') and len(q['polygon']) >= 3:
+                p = Polygon(q['polygon']).buffer(0)
+                if p.geom_type == 'MultiPolygon':
+                    p = max(p.geoms, key=lambda g: g.area)
+                polys[zid] = p
+    for f in ('markers.json', 'deep-markers.json'):
+        d = load(f)
+        for m in (d if isinstance(d, list) else d.get('markers', [])):
+            if m.get('toMap') in zones and 'x' in m and m['toMap'] not in polys:
+                doors[m['toMap']] = (m['x'], m['y'])
+    for f in ('labels.json', 'deep-labels.json'):
+        d = load(f)
+        for l in (d['labels'] if isinstance(d, dict) else d):
+            zid = l.get('toMap') or l.get('id')
+            if zid in zones and 'x' in l:
+                labels[zid] = (l['x'], l['y'])
+
+    o = []
+    a = o.append
+    later = []                                    # drawn on top of everything (tags)
+    panels = []
     y_off = 150
     for region in ('surface', 'deep'):
         ids = [z for z in zones if zones[z]['region'] == region]
-        anc = {z: anchor[z] for z in ids if z in anchor}
-        ax = np.array(list(anc.values()))
-        lo, hi = ax.min(0), ax.max(0)
-        span = max(hi[0] - lo[0], 1)
-        sc = (PANEL_W - 900) / span if region == 'surface' else min((PANEL_W - 1100) / span, 650 / max(hi[1] - lo[1], 1))
-        P = {z: np.array([(v[0] - lo[0]) * sc + 450, (v[1] - lo[1]) * sc + 200], float) for z, v in anc.items()}
-        A = {z: p.copy() for z, p in P.items()}
-        rnd = random.Random(7)
-        nbr = {z: [b for b in zones[z]['links'] if zones.get(b, {}).get('region') == region] for z in ids}
-        free = [z for z in ids if z not in P]
-        for _ in range(3):
-            for z in free:
-                if z in P:
-                    continue
-                ks = [P[b] for b in nbr[z] if b in P]
-                if ks:
-                    c = np.mean(ks, 0)
-                    P[z] = c + np.array([rnd.uniform(-1, 1), rnd.uniform(-1, 1)]) * 180
-        for z in free:
-            P.setdefault(z, np.array([PANEL_W / 2, 400.]))
-        for it in range(700):
-            F = {z: np.zeros(2) for z in ids}
-            for z in ids:
-                if z in A:
-                    F[z] += (A[z] - P[z]) * 0.08
-                for b in nbr[z]:
-                    d = P[b] - P[z]; L = np.linalg.norm(d) + 1e-6
-                    F[z] += d / L * (L - 330) * 0.02
-            for i, a in enumerate(ids):
-                for b in ids[i + 1:]:
-                    d = P[a] - P[b]
-                    ox, oy = CW + 60 - abs(d[0]), CH + 70 - abs(d[1])
-                    if ox > 0 and oy > 0:
-                        push = np.array([math.copysign(ox, d[0] or 1), 0]) if ox < oy else np.array([0, math.copysign(oy, d[1] or 1)])
-                        F[a] += push * 0.25; F[b] -= push * 0.25
-            for z in ids:
-                P[z] += np.clip(F[z], -40, 40)
-        arr = np.array(list(P.values()))
-        mn, mx = arr.min(0), arr.max(0)
-        h = mx[1] - mn[1] + CH + 200
-        for z in ids:
-            pos[z] = (P[z][0] - mn[0] + (PANEL_W - (mx[0] - mn[0])) / 2, P[z][1] - mn[1] + y_off + 110)
-        panels[region] = (y_off, h + 60)
-        y_off += h + 120
+        rp = {z: polys[z] for z in ids if z in polys}
+        geo = [p.bounds for p in rp.values()] + [(x, y, x, y) for z, (x, y) in doors.items() if z in ids]
+        lo = np.array([min(b[0] for b in geo), min(b[1] for b in geo)])
+        hi = np.array([max(b[2] for b in geo), max(b[3] for b in geo)])
+        pad = 330                                  # room for cards around the land
+        s = min((PANEL_W - 2 * pad) / (hi[0] - lo[0]), (1900 if region == 'surface' else 720) / (hi[1] - lo[1]))
+        mw, mh = (hi - lo) * s
+        ox = MARGIN + (PANEL_W - mw) / 2 - lo[0] * s
+        top = pad * (.45 if region == 'surface' else .3)
+        oy = y_off + 120 + top - lo[1] * s
 
-    W, H = PANEL_W + 560, y_off + 40
-    o = []
-    a = o.append
+        def tf(x, y, s=s, ox=ox, oy=oy):
+            return x * s + ox, y * s + oy
+        P = {z: Polygon([tf(x, y) for x, y in p.exterior.coords]) for z, p in rp.items()}
+        h = mh + top * 2 + 150
+        panel = box(MARGIN - 30, y_off + 20, MARGIN + PANEL_W - 10, y_off + 20 + h)
+        panels.append((region, y_off, h))
+        a(f'<path d="{rough.rect(MARGIN - 30, y_off + 20, PANEL_W + 20, h, 18, seed=7 if region == "surface" else 9, amp=3)}" '
+          f'fill="{SEA if region == "surface" else "#d9d2c4"}" stroke="{PAL["ink"]}" stroke-width="2.4"/>')
+        a(f'<text x="{MARGIN}" y="{y_off + 74:.0f}" font-size="38" font-weight="700" font-style="italic" fill="{PAL["label"]}">'
+          f'{"The Surface" if region == "surface" else "The Deep (underground)"}</text>')
+
+        # ---- provinces (surface): soft tinted outline round each group of zones
+        if region == 'surface':
+            for name, members, tint in (('Calafrey', CALAFREY, '#e3ecd0'), ('Szuur', None, '#f1e2c4')):
+                ps = [P[z] for z in P if (z in CALAFREY) == (members is not None)]
+                if not ps:
+                    continue
+                u = unary_union([p.buffer(28) for p in ps]).buffer(-6)
+                for g in (u.geoms if u.geom_type == 'MultiPolygon' else [u]):
+                    a(f'<path d="{poly_path(g, lambda x, y: (x, y), seed_of(name), 3)}" fill="{tint}" stroke="{PAL["label"]}" '
+                      f'stroke-width="2.5" stroke-dasharray="14 8" opacity=".95"/>')
+                bx = u.bounds
+                # province name out in the open water beside it
+                lx, ly, anc = (bx[0] - 30, (bx[1] + bx[3]) / 2 - 60, 'end') if name == 'Calafrey' else (bx[0] - 30, bx[3] - 120, 'end')
+                later.append(f'<text x="{lx:.0f}" y="{ly:.0f}" font-size="44" font-weight="700" font-style="italic" letter-spacing="6" text-anchor="{anc}" '
+                             f'fill="{PAL["label"]}" opacity=".8">{name.upper()}</text>')
+
+        # ---- zone shapes
+        for z, p in sorted(P.items(), key=lambda kv: -kv[1].area):
+            t = zones[z]['type']
+            a(f'<path d="{poly_path(p, lambda x, y: (x, y), seed_of(z))}" fill="{TYPE_COL[t]}" stroke="{TYPE_EDGE[t]}" stroke-width="3"/>')
+
+        # boat links are shown as tags at each stop, so know them before laying anything out
+        boats = {}
+        for e in edges:
+            if e['a'] in ids and e['b'] in ids and (e.get('boat') or (e['a'] in BOAT_STOPS and e['b'] in BOAT_STOPS)):
+                boats.setdefault(e['a'], set()).add(e['b']); boats.setdefault(e['b'], set()).add(e['a'])
+
+        def ntags(z):
+            return sum(1 for b in zones[z]['links'] if b in zones and zones[b]['region'] != region) + len(boats.get(z, ()))
+
+        # ---- what has to stay clear: zone labels (and their tags), then cards
+        obst = []
+        lab_at = {}
+        for z, p in P.items():
+            c = polylabel(p, 2) if p.area > 4000 else p.centroid
+            lab_at[z] = (c.x, c.y)
+            bw = max(tw(zones[z]['title'], 25, True), 150) + 16
+            tagw = max([tw(f"boat → {zones[b]['title']}", 16, True) + 18 for b in boats.get(z, ())] + [0])
+            bw = max(bw, tagw)
+            obst.append(box(c.x - bw / 2, c.y - 34, c.x + bw / 2, c.y + 46 + ntags(z) * 27))
+        anchor, has_door = {}, set()
+        for z in ids:
+            if z in P:
+                continue
+            if z in doors:
+                anchor[z] = tf(*doors[z]); has_door.add(z)
+            elif z in labels:
+                anchor[z] = tf(*labels[z])
+            elif z in NO_GEOMETRY and NO_GEOMETRY[z][0] in P:
+                anchor[z] = lab_at[NO_GEOMETRY[z][0]]
+            else:
+                nb = [lab_at[b] for b in zones[z]['links'] if b in lab_at]
+                anchor[z] = tuple(np.mean(nb, 0)) if nb else (panel.centroid.x, panel.centroid.y)
+        for z in has_door:
+            x, y = anchor[z]
+            obst.append(box(x - 12, y - 12, x + 12, y + 12))
+        land = unary_union(list(P.values())) if P else Point(0, 0).buffer(1)
+
+        # ---- place cards: near the anchor, off the labels and other cards, preferring open water
+        cards = {}
+        order = sorted(anchor, key=lambda z: (z not in has_door, -len(zones[z]['links'])))
+        for z in order:
+            ax_, ay_ = anchor[z]
+            pref = NO_GEOMETRY.get(z, (None, None))[1]
+            best = None
+            for r in (90, 130, 175, 230, 300, 380, 470):
+                for k in range(24):
+                    ang = k * 15
+                    cx, cy = ax_ + r * math.cos(math.radians(ang)), ay_ + r * math.sin(math.radians(ang)) * .8
+                    rect = box(cx - CW / 2, cy - CH / 2, cx + CW / 2, cy + CH / 2)
+                    if not panel.buffer(-20).contains(rect):
+                        continue
+                    full = box(cx - CW / 2, cy - CH / 2, cx + CW / 2, cy + CH / 2 + ntags(z) * 27)
+                    hit = sum(full.intersection(ob).area for ob in obst)
+                    wet = rect.intersection(land).area / rect.area
+                    score = hit * 4 + wet * 900 + r * 1.2
+                    if pref is not None:
+                        score += abs((ang - pref + 180) % 360 - 180) * 2
+                    if best is None or score < best[0]:
+                        best = (score, cx, cy, rect)
+                if best and best[0] < r * 1.2 + 120:
+                    break
+            _, cx, cy, rect = best
+            cards[z] = (cx, cy)
+            obst.append(box(rect.bounds[0], rect.bounds[1], rect.bounds[2], rect.bounds[3] + ntags(z) * 27).buffer(14))
+        at = {**lab_at, **cards}
+
+        # ---- connections
+        def touching(p, q):
+            return p.distance(q) < 40 * s
+        drawn = set()
+        for e in edges:
+            za, zb = e['a'], e['b']
+            if za not in at or zb not in at or zones[za]['region'] != region or zones[zb]['region'] != region:
+                continue
+            key = frozenset((za, zb))
+            if za in P and zb in P and touching(P[za], P[zb]) and not e.get('planned'):
+                # zone line where the borders meet
+                sh = P[za].buffer(10 * s).intersection(P[zb].buffer(10 * s))
+                c = sh.representative_point() if not sh.is_empty else Point(*np.mean([at[za], at[zb]], 0))
+                later.append(f'<g class="zl"><circle cx="{c.x:.0f}" cy="{c.y:.0f}" r="13" fill="{ZL_COL}" stroke="#fff" stroke-width="3"/>'
+                             f'<path d="M{c.x - 6:.0f},{c.y:.0f}h12M{c.x + 2:.0f},{c.y - 4:.0f}l4,4l-4,4M{c.x - 2:.0f},{c.y - 4:.0f}l-4,4l4,4" '
+                             f'stroke="#fff" stroke-width="2.2" fill="none"/></g>')
+                drawn.add(key)
+                continue
+            # a dungeon whose door is inside this zone is already tied to it by its leader line
+            for d, zz in ((za, zb), (zb, za)):
+                if d in has_door and zz in P and P[zz].buffer(6).contains(Point(*anchor[d])):
+                    drawn.add(key)
+            if key in drawn:
+                continue
+            boat = bool(e.get('boat')) or (za in BOAT_STOPS and zb in BOAT_STOPS)
+            if boat:                      # shown as tags at each stop
+                drawn.add(key)
+                continue
+            p1 = Point(*at[za]); p2 = Point(*at[zb])
+            if za in P:
+                p1 = nearest_points(P[za].exterior, p2)[0]
+            if zb in P:
+                p2 = nearest_points(P[zb].exterior, p1)[0]
+            (x1, y1), (x2, y2) = (p1.x, p1.y), (p2.x, p2.y)
+            dx, dy = x2 - x1, y2 - y1; L = math.hypot(dx, dy) + 1e-6
+            bend = (0.25 if boat else 0.12) * L
+            if boat:                      # boats bow out to sea, away from the middle of the land
+                lc = land.centroid
+                if ((x1 + x2) / 2 - dy / L - lc.x) ** 2 + ((y1 + y2) / 2 + dx / L - lc.y) ** 2 < \
+                        ((x1 + x2) / 2 + dy / L - lc.x) ** 2 + ((y1 + y2) / 2 - dx / L - lc.y) ** 2:
+                    bend = -bend
+            cx, cy = (x1 + x2) / 2 - dy / L * bend, (y1 + y2) / 2 + dx / L * bend
+            if e.get('planned'):
+                sty = 'stroke="#9a9184" stroke-width="3" stroke-dasharray="3 7" stroke-linecap="round"'
+            elif boat:
+                sty = f'stroke="{BOAT_COL}" stroke-width="4" stroke-dasharray="14 9"'
+            else:
+                sty = f'stroke="{PAL["ink"]}" stroke-width="3"'
+            a(f'<path d="{rough.curve((x1, y1), (cx, cy), (x2, y2), seed=seed_of(za + zb))}" fill="none" {sty} opacity=".9"/>')
+            if boat:
+                later.append(f'<text x="{(x1 + x2) / 2 * .5 + cx * .5:.0f}" y="{(y1 + y2) / 2 * .5 + cy * .5 - 10:.0f}" font-size="19" '
+                             f'font-weight="700" font-style="italic" text-anchor="middle" fill="{BOAT_COL}" '
+                             f'style="paint-order:stroke;stroke:{SEA};stroke-width:6px">boat</text>')
+            drawn.add(key)
+
+        # ---- leader lines from doors / parents to cards
+        for z, (cx, cy) in cards.items():
+            ax_, ay_ = anchor[z]
+            rect = box(cx - CW / 2, cy - CH / 2, cx + CW / 2, cy + CH / 2)
+            q = nearest_points(rect.exterior, Point(ax_, ay_))[0]
+            if not rect.contains(Point(ax_, ay_)):
+                a(f'<path d="{rough.curve((ax_, ay_), ((ax_ + q.x) / 2, (ay_ + q.y) / 2), (q.x, q.y), seed=seed_of(z), amp=1.2)}" '
+                  f'fill="none" stroke="{PAL["ink"]}" stroke-width="2.2" stroke-dasharray="7 5" opacity=".8"/>')
+            if z in has_door:
+                later.append(f'<path d="M{ax_ - 9:.0f},{ay_ + 10:.0f}v-10a9,9 0 0 1 18,0v10z" fill="{TYPE_EDGE["dungeon"]}" stroke="#fff" stroke-width="2.4"/>')
+
+        # ---- zone labels inside the shapes
+        for z, (x, y) in lab_at.items():
+            zz = zones[z]
+            a(f'<a xlink:href="{z}.html" href="{z}.html">' if zz['mapped'] else '<g>')
+            fs = 27 if tw(zz['title'], 27, True) < 300 else 22
+            a(f'<text x="{x:.0f}" y="{y - 6:.0f}" font-size="{fs}" font-weight="700" text-anchor="middle" fill="{PAL["ink"]}" '
+              f'style="paint-order:stroke;stroke:{TYPE_COL[zz["type"]]};stroke-width:6px">{escape(zz["title"])}</text>')
+            info_line(a, zz, x, y + 24, 'middle')
+            a('</a>' if zz['mapped'] else '</g>')
+            cross_tags(later, zones, zz, x, y + 44, boats.get(z, ()))
+
+        # ---- cards
+        for z, (x, y) in cards.items():
+            zz = zones[z]
+            typ = zz['type']
+            x0, y0 = x - CW / 2, y - CH / 2
+            a(f'<a xlink:href="{z}.html" href="{z}.html">' if zz['mapped'] else '<g>')
+            if zz.get('planned'):
+                a('<g opacity=".55">')
+            dash = '' if zz['mapped'] else ' stroke-dasharray="8 5"'
+            a(f'<path class="card" d="{rough.rect(x0, y0, CW, CH, 10, seed=seed_of(z), amp=1.6)}" fill="{TYPE_COL[typ]}" '
+              f'stroke="{TYPE_EDGE[typ]}" stroke-width="2.6"{dash}/>')
+            fs = 21 if tw(zz['title'], 21, True) < CW - 18 else 17
+            a(f'<text x="{x:.0f}" y="{y0 + 27:.0f}" font-size="{fs}" font-weight="700" text-anchor="middle" fill="{PAL["ink"]}">{escape(zz["title"])}</text>')
+            if zz.get('planned'):
+                a(f'<text x="{x:.0f}" y="{y0 + 54:.0f}" font-size="17" font-weight="700" font-style="italic" text-anchor="middle" '
+                  f'fill="{PAL["gridtxt"]}">not in game yet</text></g>')
+            else:
+                info_line(a, zz, x0 + 12, y0 + 54, 'start', CW - 24)
+            a('</a>' if zz['mapped'] else '</g>')
+            cross_tags(later, zones, zz, x, y0 + CH + 4, boats.get(z, ()))
+        y_off += h + 70
+
+    o_main = o
+    W, H = PANEL_W + 620, y_off + 50
+    head = []
     fonts_css = ''.join(
         f"@font-face{{font-family:'Kalam';font-weight:{wt};src:url(data:font/woff2;base64,"
         f"{base64.b64encode((FONTS / f).read_bytes()).decode()}) format('woff2');}}"
         for f, wt in (('Kalam-Regular.sub.woff2', 400), ('Kalam-Bold.sub.woff2', 700)))
-    a(f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 {W:.0f} {H:.0f}" '
-      f'width="{W:.0f}" height="{H:.0f}" font-family="Kalam, \'Segoe Print\', cursive">')
-    a(f'<style>{fonts_css} a:hover rect.card{{stroke-width:4}}</style><defs>'
-      '<filter id="paper"><feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="3" seed="2"/>'
-      '<feColorMatrix values="0 0 0 0 0.35  0 0 0 0 0.28  0 0 0 0 0.15  0 0 0 -0.9 0.62"/><feComposite in2="SourceGraphic" operator="in"/></filter>'
-      '</defs>')
-    a(f'<rect width="100%" height="100%" fill="{PAL["paper"]}"/><rect width="100%" height="100%" fill="{PAL["paper"]}" class="paper-tex" filter="url(#paper)" opacity=".5"/>')
-    a(f'<text x="50" y="76" font-size="54" font-weight="700" fill="{PAL["ink"]}">Monsters &amp; Memories — Zone Connections</text>')
-    a(f'<text x="52" y="116" font-size="22" fill="{PAL["label"]}">How the zones join up, with recommended levels and where wizards and druids can port in. '
-      f'Surface zones sit roughly where they lie in the world; dungeons hang off their entrances.</text>')
-    for region, (y0, h) in panels.items():
-        title = 'The Surface' if region == 'surface' else 'The Deep (underground)'
-        a(f'<path d="{rough.rect(30, y0 + 20, PANEL_W - 20, h, 18, seed=7, amp=3)}" fill="{"#efe5cd" if region == "surface" else "#e4dccd"}" '
-          f'stroke="{PAL["ink"]}" stroke-width="2" opacity=".9"/>')
-        a(f'<text x="60" y="{y0 + 70:.0f}" font-size="34" font-weight="700" font-style="italic" fill="{PAL["label"]}">{title}</text>')
-
-    # edges
-    for e in edges:
-        if e['a'] not in pos or e['b'] not in pos:
-            continue
-        (x1, y1), (x2, y2) = pos[e['a']], pos[e['b']]
-        cross = zones[e['a']]['region'] != zones[e['b']]['region']
-        if cross:
-            continue
-        mx, my = (x1 + x2) / 2, (y1 + y2) / 2
-        dx, dy = x2 - x1, y2 - y1; L = math.hypot(dx, dy) + 1e-6
-        bend = 0 if cross else 0.08 * L
-        cx, cy = mx - dy / L * bend, my + dx / L * bend
-        if e.get('planned'):
-            sty = 'stroke="#9a9184" stroke-width="3" stroke-dasharray="3 7" stroke-linecap="round"'
-        elif e.get('boat'):
-            sty = 'stroke="#3f7fa0" stroke-width="4" stroke-dasharray="14 9"'
-        elif cross:
-            sty = 'stroke="#6a4f8a" stroke-width="4" stroke-dasharray="4 8" stroke-linecap="round"'
-        else:
-            sty = f'stroke="{PAL["ink"]}" stroke-width="3.4"'
-        a(f'<path d="{rough.curve((x1, y1), (cx, cy), (x2, y2), seed=hash(e["a"] + e["b"]) % 97 + 1)}" fill="none" {sty} opacity=".85"/>')
-        if e.get('boat') or cross:
-            tag = 'by boat' if e.get('boat') else 'down to the Deep'
-            a(f'<text x="{(mx + cx) / 2:.0f}" y="{(my + cy) / 2 - 8:.0f}" font-size="18" font-weight="700" text-anchor="middle" '
-              f'fill="{"#3f7fa0" if e.get("boat") else "#6a4f8a"}" style="paint-order:stroke;stroke:{PAL["paper"]};stroke-width:5px">{tag}</text>')
-
-    # cards
-    for zid, (x, y) in pos.items():
-        z = zones[zid]
-        typ = z['type']
-        x0, y0 = x - CW / 2, y - CH / 2
-        link_open = f'<a xlink:href="{zid}.html" href="{zid}.html">' if z['mapped'] else '<g>'
-        link_close = '</a>' if z['mapped'] else '</g>'
-        a(link_open)
-        dash = '' if z['mapped'] else ' stroke-dasharray="8 5"'
-        if z.get('planned'):
-            a('<g opacity=".55">')
-        a(f'<path class="card" d="{rough.rect(x0, y0, CW, CH, 10, seed=sum(map(ord, zid)) % 97 + 1, amp=1.8)}" fill="{TYPE_COL[typ]}" '
-          f'stroke="{TYPE_EDGE[typ]}" stroke-width="2.6"{dash}/>')
-        name = z['title']
-        fs = 23 if tw(name, 23, True) < CW - 20 else 19
-        a(f'<text x="{x:.0f}" y="{y0 + 30:.0f}" font-size="{fs}" font-weight="700" text-anchor="middle" fill="{PAL["ink"]}">{escape(name)}</text>')
-        rec = z.get('recommended')
-        if z.get('planned'):
-            a(f'<text x="{x:.0f}" y="{y0 + 62:.0f}" font-size="18" font-weight="700" font-style="italic" text-anchor="middle" fill="{PAL["gridtxt"]}">not in game yet</text>')
-            a(link_close); a('</g>')
-            continue
-        lvl = f"Lv {rec}" + ('*' if (z.get('rec_source') or '').startswith('est') else '') if rec else 'Lv ?'
-        mob = f"mobs {z['mob_min']}–{z['mob_max']}" if z.get('mob_min') is not None else ''
-        a(f'<text x="{x0 + 14:.0f}" y="{y0 + 58:.0f}" font-size="19" font-weight="700" fill="{PAL["exit_ink"]}">{escape(lvl)}</text>')
-        a(f'<text x="{x0 + 14:.0f}" y="{y0 + 77:.0f}" font-size="14" fill="{PAL["gridtxt"]}">{escape(typ + ("  ·  " + mob if mob else ""))}</text>')
-        kinds = [k for k in PORTAL if any(p['kind'] == k for p in z['portals'])]
-        for i, k in enumerate(reversed(kinds)):
-            col, letter, _ = PORTAL[k]
-            cx = x0 + CW - 22 - i * 34
-            r = 15 if k != 'exodus' else 12
-            a(f'<circle cx="{cx:.0f}" cy="{y0 + 60:.0f}" r="{r}" fill="{col}" stroke="#fff" stroke-width="2.5"/>'
-              f'<text x="{cx:.0f}" y="{y0 + 60 + r * .42:.0f}" font-size="{r + 3}" font-weight="700" text-anchor="middle" fill="#fff">{letter}</text>')
-        a(link_close)
-        others = [b for b in z['links'] if b in zones and zones[b]['region'] != z['region']]
-        for i, b in enumerate(sorted(others)):
-            arrow = '↓' if z['region'] == 'surface' else '↑'
-            t = f"{arrow} {zones[b]['title']}"
-            w = tw(t, 16, True) + 18
-            ty = y0 + CH + 6 + i * 27
-            a(f'<rect x="{x - w / 2:.0f}" y="{ty:.0f}" width="{w:.0f}" height="24" rx="12" fill="#6a4f8a"/>'
-              f'<text x="{x:.0f}" y="{ty + 17:.0f}" font-size="16" font-weight="700" text-anchor="middle" fill="#fff">{escape(t)}</text>')
-
-    # legend + portal table
-    lx, ly = PANEL_W + 40, 170
-    a(f'<text x="{lx}" y="{ly}" font-size="30" font-weight="700" fill="{PAL["ink"]}">Key</text>')
-    rows = [('card', TYPE_COL['city'], TYPE_EDGE['city'], 'City'), ('card', TYPE_COL['outdoor'], TYPE_EDGE['outdoor'], 'Outdoor zone'),
-            ('card', TYPE_COL['dungeon'], TYPE_EDGE['dungeon'], 'Dungeon'), ('dash', '', '', 'In game, not mapped yet'), ('planned', '', '', 'Announced, not in game yet'),
-            ('line', PAL['ink'], '', 'Zone line'), ('boat', '#3f7fa0', '', 'Boat route'), ('deeptag', '#6a4f8a', '', 'Way down/up to the other layer')]
-    for k, (kind, f, s, t) in enumerate(rows):
-        yy = ly + 40 + k * 36
-        if kind == 'card':
-            a(f'<rect x="{lx}" y="{yy - 18}" width="44" height="26" rx="5" fill="{f}" stroke="{s}" stroke-width="2"/>')
-        elif kind == 'dash':
-            a(f'<rect x="{lx}" y="{yy - 18}" width="44" height="26" rx="5" fill="none" stroke="{PAL["ink"]}" stroke-width="2" stroke-dasharray="6 4"/>')
-        elif kind == 'planned':
-            a(f'<line x1="{lx}" y1="{yy - 5}" x2="{lx + 44}" y2="{yy - 5}" stroke="#9a9184" stroke-width="3" stroke-dasharray="3 7" stroke-linecap="round"/>')
-        elif kind == 'deeptag':
-            a(f'<rect x="{lx}" y="{yy - 17}" width="44" height="22" rx="11" fill="{f}"/><text x="{lx + 22}" y="{yy}" font-size="15" font-weight="700" text-anchor="middle" fill="#fff">↓</text>')
-        else:
-            da = {'line': '', 'boat': ' stroke-dasharray="12 7"', 'deep': ' stroke-dasharray="3 6" stroke-linecap="round"'}[kind]
-            a(f'<line x1="{lx}" y1="{yy - 5}" x2="{lx + 44}" y2="{yy - 5}" stroke="{f}" stroke-width="4"{da}/>')
-        a(f'<text x="{lx + 60}" y="{yy + 2}" font-size="20" fill="{PAL["ink"]}">{t}</text>')
-    yy = ly + 40 + len(rows) * 36 + 10
-    for k in PORTAL:
-        col, letter, lab = PORTAL[k]
-        a(f'<circle cx="{lx + 22}" cy="{yy - 7}" r="14" fill="{col}"/><text x="{lx + 22}" y="{yy}" font-size="17" font-weight="700" text-anchor="middle" fill="#fff">{letter}</text>'
-          f'<text x="{lx + 60}" y="{yy + 2}" font-size="20" fill="{PAL["ink"]}">{lab}</text>')
-        yy += 36
-    a(f'<text x="{lx}" y="{yy + 6}" font-size="16" fill="{PAL["gridtxt"]}">Lv = recommended level (wiki); * = estimated from mob levels</text>')
-
-    yy += 70
-    a(f'<text x="{lx}" y="{yy}" font-size="30" font-weight="700" fill="{PAL["ink"]}">Port destinations</text>')
-    for k, head in (('wizard', 'Wizard portals'), ('druid', 'Druid rings')):
-        col = PORTAL[k][0]
-        yy += 44
-        a(f'<text x="{lx}" y="{yy}" font-size="23" font-weight="700" fill="{col}">{head}</text>')
-        for z in sorted((z for z in zones.values() if any(p['kind'] == k for p in z['portals'])), key=lambda z: z['title']):
-            yy += 30
-            rec = z.get('recommended') or '?'
-            a(f'<text x="{lx + 16}" y="{yy}" font-size="20" fill="{PAL["ink"]}">{escape(z["title"])}</text>'
-              f'<text x="{lx + 480}" y="{yy}" font-size="18" text-anchor="end" fill="{PAL["exit_ink"]}">Lv {escape(rec)}</text>')
-    yy += 44
-    a(f'<text x="{lx}" y="{yy}" font-size="23" font-weight="700" fill="{PAL["exodus" if False else "ink"]}">Wizard Exodus lands in</text>')
-    ex = sorted(z['title'] for z in zones.values() if any(p['kind'] == 'exodus' for p in z['portals']))
-    line = ''
-    for t in ex:
-        if tw(line + t + ', ', 18) > 480:
-            yy += 26; a(f'<text x="{lx + 16}" y="{yy}" font-size="18" fill="{PAL["ink"]}">{escape(line.rstrip(", "))}</text>'); line = ''
-        line += t + ', '
-    yy += 26; a(f'<text x="{lx + 16}" y="{yy}" font-size="18" fill="{PAL["ink"]}">{escape(line.rstrip(", "))}</text>')
-    a(f'<text x="50" y="{H - 16:.0f}" font-size="16" fill="{PAL["gridtxt"]}">Connections from MnM Atlas zone exits, the Monsters and Memories Wiki and cogm.app; '
-      f'portal spots from MnM Atlas community markers. Unofficial fan map · drawn {datetime.date.today().isoformat()}</text>')
+    head.append(f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 {W:.0f} {H:.0f}" '
+                f'width="{W:.0f}" height="{H:.0f}" font-family="Kalam, \'Segoe Print\', cursive">')
+    head.append(f'<style>{fonts_css} a:hover path.card{{stroke-width:4}} a:hover text{{text-decoration:underline}}</style><defs>'
+                '<filter id="paper"><feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="3" seed="2"/>'
+                '<feColorMatrix values="0 0 0 0 0.35  0 0 0 0 0.28  0 0 0 0 0.15  0 0 0 -0.9 0.62"/><feComposite in2="SourceGraphic" operator="in"/></filter>'
+                '</defs>')
+    head.append(f'<rect width="100%" height="100%" fill="{PAL["paper"]}"/><rect width="100%" height="100%" fill="{PAL["paper"]}" class="paper-tex" filter="url(#paper)" opacity=".5"/>')
+    head.append(f'<text x="{MARGIN - 20}" y="76" font-size="54" font-weight="700" fill="{PAL["ink"]}">Monsters &amp; Memories — Zone Connections</text>')
+    head.append(f'<text x="{MARGIN - 18}" y="116" font-size="22" fill="{PAL["label"]}">Zones drawn where they lie on the world map, with recommended '
+                f'levels and wizard / druid port spots. Dungeons hang off a door at their entrance; click any zone to open its map.</text>')
+    o = head + o_main + later
+    a = o.append
+    compass(a, MARGIN + PANEL_W - 120, panels[0][1] + 140)
+    legend(a, zones, PANEL_W + 90, 190)
+    a(f'<text x="{MARGIN - 20}" y="{H - 18:.0f}" font-size="16" fill="{PAL["gridtxt"]}">Zone outlines and entrances from the MnM Atlas world map; '
+      f'connections from MnM Atlas zone exits, the Monsters and Memories Wiki and cogm.app; portal spots from MnM Atlas community markers. '
+      f'Unofficial fan map · drawn {datetime.date.today().isoformat()}</text>')
     a('</svg>')
     import xml.etree.ElementTree as ET
     ET.fromstring('\n'.join(o))   # must be strict XML to load as an <img>
     (out / 'overview.svg').write_text('\n'.join(o), encoding='utf8')
     print('overview.svg', int(W), int(H))
+
+
+def info_line(a, z, x, y, anchor, width=None):
+    """'Lv 10-20' plus portal chips, centred under a label or left-aligned in a card."""
+    rec = z.get('recommended')
+    lvl = (f"Lv {rec}" + ('*' if (z.get('rec_source') or '').startswith('est') else '')) if rec else 'Lv ?'
+    kinds = [k for k in PORTAL if any(p['kind'] == k for p in z['portals'])]
+    lw = tw(lvl, 20, True)
+    total = lw + len(kinds) * 32 + (8 if kinds else 0)
+    x0 = x - total / 2 if anchor == 'middle' else x
+    a(f'<text x="{x0:.0f}" y="{y:.0f}" font-size="20" font-weight="700" fill="{PAL["exit_ink"]}" '
+      f'style="paint-order:stroke;stroke:{TYPE_COL[z["type"]]};stroke-width:5px">{escape(lvl)}</text>')
+    cx = (x0 + total - 14) if anchor == 'middle' else (x + width - 14)
+    for k in reversed(kinds):
+        col, letter, _ = PORTAL[k]
+        r = 14 if k != 'exodus' else 11
+        a(f'<circle cx="{cx:.0f}" cy="{y - 7:.0f}" r="{r}" fill="{col}" stroke="#fff" stroke-width="2.4"/>'
+          f'<text x="{cx:.0f}" y="{y - 7 + r * .42:.0f}" font-size="{r + 3}" font-weight="700" text-anchor="middle" fill="#fff">{letter}</text>')
+        cx -= 32
+
+
+def cross_tags(later, zones, z, x, y, boats=()):
+    """Pills under a zone: purple for ways down/up to the other layer, blue for boats."""
+    tags = [(f"{'↓' if z['region'] == 'surface' else '↑'} {zones[b]['title']}", b, DEEP_COL)
+            for b in sorted(b for b in z['links'] if b in zones and zones[b]['region'] != z['region'])]
+    tags += [(f"boat → {zones[b]['title']}", b, BOAT_COL) for b in sorted(boats, key=lambda b: zones[b]['title'])]
+    for i, (t, b, col) in enumerate(tags):
+        w = tw(t, 16, True) + 18
+        ty = y + i * 27
+        later.append(f'<a xlink:href="{b}.html" href="{b}.html"><rect x="{x - w / 2:.0f}" y="{ty:.0f}" width="{w:.0f}" height="24" rx="12" fill="{col}"/>'
+                     f'<text x="{x:.0f}" y="{ty + 17:.0f}" font-size="16" font-weight="700" text-anchor="middle" fill="#fff">{escape(t)}</text></a>')
+
+
+def compass(a, x, y):
+    a(f'<g transform="translate({x},{y})" opacity=".85"><circle r="46" fill="none" stroke="{PAL["ink"]}" stroke-width="2"/>'
+      f'<path d="M0,-42L10,0L0,42L-10,0Z" fill="{PAL["paper"]}" stroke="{PAL["ink"]}" stroke-width="2"/>'
+      f'<path d="M0,-42L10,0L-10,0Z" fill="{PAL["ink"]}"/>'
+      f'<text y="-54" font-size="26" font-weight="700" text-anchor="middle" fill="{PAL["ink"]}">N</text></g>')
+
+
+def legend(a, zones, lx, ly):
+    a(f'<text x="{lx}" y="{ly}" font-size="30" font-weight="700" fill="{PAL["ink"]}">Key</text>')
+    rows = [('card', 'city', 'City'), ('card', 'outdoor', 'Outdoor zone'), ('card', 'dungeon', 'Dungeon'),
+            ('dash', '', 'In game, not mapped yet'), ('planned', '', 'Announced, not in game yet'),
+            ('zl', '', 'Zone line (cross here)'), ('door', '', 'Dungeon entrance'), ('line', '', 'Connection'),
+            ('boattag', '', 'Boat from here'), ('deeptag', '', 'Way down/up to the other layer'), ('prov', '', 'Province')]
+    for k, (kind, t, txt) in enumerate(rows):
+        yy = ly + 44 + k * 38
+        if kind == 'card':
+            a(f'<rect x="{lx}" y="{yy - 18}" width="44" height="26" rx="5" fill="{TYPE_COL[t]}" stroke="{TYPE_EDGE[t]}" stroke-width="2"/>')
+        elif kind == 'dash':
+            a(f'<rect x="{lx}" y="{yy - 18}" width="44" height="26" rx="5" fill="none" stroke="{PAL["ink"]}" stroke-width="2" stroke-dasharray="6 4"/>')
+        elif kind == 'planned':
+            a(f'<line x1="{lx}" y1="{yy - 5}" x2="{lx + 44}" y2="{yy - 5}" stroke="#9a9184" stroke-width="3" stroke-dasharray="3 7" stroke-linecap="round"/>')
+        elif kind == 'zl':
+            c = (lx + 22, yy - 5)
+            a(f'<circle cx="{c[0]}" cy="{c[1]}" r="13" fill="{ZL_COL}" stroke="#fff" stroke-width="3"/>'
+              f'<path d="M{c[0] - 6},{c[1]}h12M{c[0] + 2},{c[1] - 4}l4,4l-4,4M{c[0] - 2},{c[1] - 4}l-4,4l4,4" stroke="#fff" stroke-width="2.2" fill="none"/>')
+        elif kind == 'door':
+            a(f'<path d="M{lx + 13},{yy + 5}v-10a9,9 0 0 1 18,0v10z" fill="{TYPE_EDGE["dungeon"]}" stroke="#fff" stroke-width="2.4"/>')
+        elif kind == 'boattag':
+            a(f'<rect x="{lx}" y="{yy - 17}" width="44" height="22" rx="11" fill="{BOAT_COL}"/><text x="{lx + 22}" y="{yy}" font-size="15" font-weight="700" text-anchor="middle" fill="#fff">→</text>')
+        elif kind == 'deeptag':
+            a(f'<rect x="{lx}" y="{yy - 17}" width="44" height="22" rx="11" fill="{DEEP_COL}"/><text x="{lx + 22}" y="{yy}" font-size="15" font-weight="700" text-anchor="middle" fill="#fff">↓</text>')
+        elif kind == 'prov':
+            a(f'<rect x="{lx}" y="{yy - 18}" width="44" height="26" rx="8" fill="#e3ecd0" stroke="{PAL["label"]}" stroke-width="2" stroke-dasharray="7 4"/>')
+        else:
+            col, da = (PAL['ink'], '') if kind == 'line' else (BOAT_COL, ' stroke-dasharray="12 7"')
+            a(f'<line x1="{lx}" y1="{yy - 5}" x2="{lx + 44}" y2="{yy - 5}" stroke="{col}" stroke-width="4"{da}/>')
+        a(f'<text x="{lx + 60}" y="{yy + 2}" font-size="20" fill="{PAL["ink"]}">{txt}</text>')
+    yy = ly + 44 + len(rows) * 38 + 6
+    for k in PORTAL:
+        col, letter, lab = PORTAL[k]
+        a(f'<circle cx="{lx + 22}" cy="{yy - 7}" r="14" fill="{col}"/><text x="{lx + 22}" y="{yy}" font-size="17" font-weight="700" text-anchor="middle" fill="#fff">{letter}</text>'
+          f'<text x="{lx + 60}" y="{yy + 2}" font-size="20" fill="{PAL["ink"]}">{lab}</text>')
+        yy += 38
+    a(f'<text x="{lx}" y="{yy + 4}" font-size="16" fill="{PAL["gridtxt"]}">Lv = recommended level (wiki); * = estimated from mob levels</text>')
+
+    yy += 70
+    a(f'<text x="{lx}" y="{yy}" font-size="30" font-weight="700" fill="{PAL["ink"]}">Port destinations</text>')
+    for k, head in (('wizard', 'Wizard portals'), ('druid', 'Druid rings')):
+        yy += 44
+        a(f'<text x="{lx}" y="{yy}" font-size="23" font-weight="700" fill="{PORTAL[k][0]}">{head}</text>')
+        for z in sorted((z for z in zones.values() if any(p['kind'] == k for p in z['portals'])), key=lambda z: z['title']):
+            yy += 30
+            a(f'<text x="{lx + 16}" y="{yy}" font-size="20" fill="{PAL["ink"]}">{escape(z["title"])}</text>'
+              f'<text x="{lx + 480}" y="{yy}" font-size="18" text-anchor="end" fill="{PAL["exit_ink"]}">Lv {escape(z.get("recommended") or "?")}</text>')
+    yy += 44
+    a(f'<text x="{lx}" y="{yy}" font-size="23" font-weight="700" fill="{PAL["ink"]}">Wizard Exodus lands in</text>')
+    line = ''
+    for t in sorted(z['title'] for z in zones.values() if any(p['kind'] == 'exodus' for p in z['portals'])):
+        if tw(line + t + ', ', 18) > 480:
+            yy += 26; a(f'<text x="{lx + 16}" y="{yy}" font-size="18" fill="{PAL["ink"]}">{escape(line.rstrip(", "))}</text>'); line = ''
+        line += t + ', '
+    yy += 26; a(f'<text x="{lx + 16}" y="{yy}" font-size="18" fill="{PAL["ink"]}">{escape(line.rstrip(", "))}</text>')
 
 
 if __name__ == '__main__':
