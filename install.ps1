@@ -227,7 +227,7 @@ if ($WikiSync) {
     Say "Created key $WikiSyncKey"
   }
   $pub = (Get-Content "$WikiSyncKey.pub" -Raw).Trim()
-  $action = New-ScheduledTaskAction -Execute $VPyw -Argument "`"$Rootuild.py`" --wiki-sync --log" -WorkingDirectory $Root
+  $action = New-ScheduledTaskAction -Execute $VPyw -Argument "`"$Root\build.py`" --wiki-sync --log" -WorkingDirectory $Root
   $weekly = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $WikiSyncDay -At $WikiSyncTime
   $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 1) -MultipleInstances IgnoreNew
@@ -238,7 +238,7 @@ if ($WikiSync) {
   if (-not $NoShortcut) {
     New-Item -ItemType Directory -Force $StartMenu | Out-Null
     $l = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $StartMenu 'Send wiki data to server now.lnk'))
-    $l.TargetPath = $VPy; $l.Arguments = "`"$Rootuild.py`" --wiki-sync"; $l.WorkingDirectory = $Root; $l.Save()
+    $l.TargetPath = $VPy; $l.Arguments = "`"$Root\build.py`" --wiki-sync"; $l.WorkingDirectory = $Root; $l.Save()
   }
   Write-Host ''
   Say 'One step on the server: add this line to the atlas user''s ~/.ssh/authorized_keys' 'Yellow'
