@@ -59,7 +59,8 @@ _font_cache = {}
 def font(size, bold=False):
     k = (size, bold)
     if k not in _font_cache:
-        _font_cache[k] = ImageFont.truetype(str(FONTS / ('Kalam-Bold.ttf' if bold else 'Kalam-Regular.ttf')), size)
+        _font_cache[k] = ImageFont.truetype(str(FONTS / ('Kalam-Bold.ttf' if bold else 'Kalam-Regular.ttf')), size,
+                                            layout_engine=ImageFont.Layout.BASIC)  # raqm fails on some Linux builds
     return _font_cache[k]
 
 
