@@ -7,6 +7,7 @@
     python build.py --zones scarwood night-harbor --no-pdf    # quick redraw of a few zones
     python build.py --papers letter a4                        # only some PDF paper sizes
     python build.py --wiki-sync      # refresh the wiki cache here and push it to a server (see wiki_push)
+    python build.py --sources        # list the data sources (sources.json + yours in atlas.config.json)
 
 Output lands in ./out (open out/index.html directly, or use --serve).
 Defaults can be set in atlas.config.json (written by the installer).
@@ -16,7 +17,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 TOOLS = ROOT / 'tools'
-DATA_REPO = 'https://github.com/ocombe/mnmatlas.git'
+sys.path.insert(0, str(TOOLS))
+import sources                                # noqa: E402  (data source registry)
 SRC = ROOT / 'src' / 'mnmatlas'
 OUT = ROOT / 'out'
 STATE = OUT / '.build-state.json'
@@ -76,17 +78,34 @@ def fetch_data(offline):
         return
     if not shutil.which('git'):
         raise SystemExit('git is needed to download the map data (https://git-scm.com/downloads).')
+    maps = sources.by_role('map')
+    if not maps or maps[0].get('kind') != 'mnmatlas-git':
+        raise SystemExit('No map source is enabled (sources.json / atlas.config.json "sources").')
+    repo = maps[0]['url']
+    if (SRC / '.git').exists():
+        cur = git('-C', SRC, 'remote', 'get-url', 'origin', check=False).stdout.strip()
+        if cur and cur != repo:
+            say(f'Map source changed to {repo}: downloading it fresh.')
+            shutil.rmtree(SRC, ignore_errors=True)
     if not (SRC / '.git').exists():
         if SRC.exists():
             shutil.rmtree(SRC)
         SRC.parent.mkdir(parents=True, exist_ok=True)
         # only the data folder is needed (the painted tiles are ~900 MB and are not used)
-        git('clone', '--depth', '1', '--filter=blob:none', '--sparse', DATA_REPO, SRC)
+        git('clone', '--depth', '1', '--filter=blob:none', '--sparse', repo, SRC)
         git('-C', SRC, 'sparse-checkout', 'set', 'data')
     else:
         # always match the latest published data exactly (shallow clone: fetch + hard reset is the reliable way)
         git('-C', SRC, 'fetch', '--depth', '1', 'origin')
         git('-C', SRC, 'reset', '--hard', 'FETCH_HEAD')
+
+
+def markers_hash():
+    h = hashlib.sha256()
+    for d in sources.marker_dirs():
+        for p in sorted(d.glob('*.json')):
+            h.update(str(p.relative_to(ROOT)).encode()); h.update(p.read_bytes())
+    return h.hexdigest()[:16]
 
 
 def data_commit():
@@ -97,7 +116,7 @@ def data_commit():
 
 def code_hash():
     h = hashlib.sha256()
-    for p in sorted([ROOT / 'build.py', *TOOLS.glob('*.py'), *(ROOT / 'extras').glob('*.json')]):
+    for p in sorted([ROOT / 'build.py', ROOT / 'sources.json', *TOOLS.glob('*.py'), *(ROOT / 'extras').glob('*.json')]):
         h.update(p.name.encode()); h.update(p.read_bytes())
     return h.hexdigest()[:16]
 
@@ -108,6 +127,10 @@ def wiki_stale():
         return True
     now = time.time()
     return any(now - v.get('at', 0) > WIKI_MAX_AGE for v in pages.values())
+
+
+def drops_flags(a, cfg):
+    return (['--offline'] if getattr(a, 'offline', False) else []) + ([] if cfg['wiki_online'] else ['--wiki-offline'])
 
 
 def wiki_needs_refresh(cfg):
@@ -161,11 +184,13 @@ def build(a, cfg):
     for f in (ROOT / 'fonts').glob('*.sub.woff2'):
         shutil.copy(f, OUT / 'fonts' / f.name)
     shutil.copy(ROOT / 'fonts' / 'OFL-Kalam.txt', OUT / 'fonts')
+    if not getattr(a, 'fetched', False):
+        sources.fetch_markers(offline=a.offline, log=say)
     py('zones_meta.py', SRC, OUT)
     py('render.py', SRC, OUT, *a.zones)
     py('overview.py', SRC, OUT)
     if cfg['drops']:
-        py('drops.py', SRC, OUT, *(['--offline'] if a.offline or not cfg['wiki_online'] else []))
+        py('drops.py', SRC, OUT, *drops_flags(a, cfg))
     if cfg['png']:
         py('topng.py', OUT)
         py('topng.py', OUT, 'overview.svg')
@@ -181,7 +206,7 @@ def write_state(built=True, **extra):
     st = load_json(STATE, {})
     if built:
         commit, date = data_commit()
-        st.update(data_commit=commit, data_date=date, code=code_hash(), built_at=now)
+        st.update(data_commit=commit, data_date=date, code=code_hash(), markers=markers_hash(), built_at=now)
     st.update(checked_at=now, **extra)
     OUT.mkdir(exist_ok=True)
     STATE.write_text(json.dumps(st, indent=1), encoding='utf8')
@@ -201,8 +226,9 @@ def update(a, cfg):
         write_state(built=False, last_pip=time.time())
     old = st.get('data_commit')
     fetch_data(False)
+    sources.fetch_markers(log=say)
     new, date = data_commit()
-    if not STATE.exists() or new != old or st.get('code') != code_hash() or not (OUT / 'index.html').exists():
+    if not STATE.exists() or new != old or st.get('code') != code_hash() or st.get('markers', markers_hash()) != markers_hash()             or not (OUT / 'index.html').exists():
         say(f'New map data ({(old or "none")[:7]} -> {new[:7]}, published {date}) or new code: full rebuild.')
         a.fetched = True                    # data already fetched above; wiki cache refreshes itself if stale
         build(a, cfg)
@@ -212,7 +238,7 @@ def update(a, cfg):
     if cfg['drops'] and wiki_needs_refresh(cfg):
         say('Wiki pages are over a week old: refreshing drops and search.' if cfg['wiki_online']
             else 'A newer wiki cache was received: refreshing drops and search.')
-        py('drops.py', SRC, OUT, *([] if cfg['wiki_online'] else ['--offline']))
+        py('drops.py', SRC, OUT, *drops_flags(a, cfg))
         write_state()
         py('site.py', OUT)
         push_wiki(cfg)
@@ -247,12 +273,17 @@ def main():
     ap.add_argument('--offline', action='store_true', help="don't update the map data or wiki cache")
     ap.add_argument('--update', action='store_true', help='check the online sources and rebuild only if something changed')
     ap.add_argument('--log', action='store_true', help='write output to logs/update.log (used by the scheduled task)')
+    ap.add_argument('--sources', action='store_true', help='list the data sources and exit')
     ap.add_argument('--wiki-sync', action='store_true', help='refresh the wiki cache (if a week old) and push it (wiki_push)')
     ap.add_argument('--no-restart', action='store_true', help=argparse.SUPPRESS)
     ap.add_argument('--serve', action='store_true', help='open the atlas in a browser when done')
     ap.add_argument('--serve-only', action='store_true', help="just serve what's already built")
     ap.add_argument('--port', type=int, default=8000)
     a = ap.parse_args()
+    if a.sources:
+        print('Data sources (sources.json, changed/extended by "sources" in atlas.config.json):')
+        print(sources.describe())
+        return
     if a.serve_only:
         return serve(a.port)
     if a.no_pdf: cfg['pdf'] = False

@@ -1,6 +1,6 @@
-"""Polite, cached reader for the Monsters and Memories Wiki on Miraheze (MediaWiki API).
+"""Polite, cached reader for any MediaWiki wiki (by default the Monsters and Memories Wiki on Miraheze).
 
-Content from the wiki is licensed CC BY-SA 4.0 — https://monstersandmemories.miraheze.org
+Content from the Miraheze wiki is licensed CC BY-SA 4.0 — https://monstersandmemories.miraheze.org
 """
 import json, re, time, urllib.parse, urllib.request
 from pathlib import Path
@@ -11,12 +11,13 @@ UA = 'mnmtitan/0.3 (+https://github.com/Nnyan/mnmtitan; fan map builder, runs lo
 MAX_AGE = 7 * 86400          # refetch cached pages older than a week
 
 
-def page_url(title):
-    return PAGE_URL + urllib.parse.quote(title.replace(' ', '_'), safe="_'(),")
+def page_url(title, base=PAGE_URL):
+    return base + urllib.parse.quote(title.replace(' ', '_'), safe="_'(),")
 
 
 class Wiki:
-    def __init__(self, cache_dir: Path, offline=False):
+    def __init__(self, cache_dir: Path, offline=False, api=API, pages=PAGE_URL):
+        self.api, self.page_base = api, pages
         self.dir = Path(cache_dir); self.dir.mkdir(parents=True, exist_ok=True)
         self.file = self.dir / 'pages.json'
         self.pages = json.loads(self.file.read_text(encoding='utf8')) if self.file.exists() else {}
@@ -33,7 +34,7 @@ class Wiki:
         q = urllib.parse.urlencode({**params, 'format': 'json', 'formatversion': 2, 'maxlag': 5})
         for attempt in range(4):
             try:
-                req = urllib.request.Request(f'{API}?{q}', headers={'User-Agent': UA})
+                req = urllib.request.Request(f'{self.api}?{q}', headers={'User-Agent': UA})
                 with urllib.request.urlopen(req, timeout=60) as r:
                     self._last = time.time()
                     d = json.loads(r.read().decode('utf8'))
@@ -42,7 +43,7 @@ class Wiki:
                 return d
             except Exception:
                 time.sleep(3 * (attempt + 1))
-        raise RuntimeError('wiki API unreachable')
+        raise RuntimeError(f'wiki API unreachable: {self.api}')
 
     def fetch(self, titles):
         """Return {requested title: {'title': canonical, 'text': wikitext} or None}. Uses and fills the cache."""

@@ -1,0 +1,41 @@
+{
+ "_about": "Where MnM Titan gets its data. Add your own sources (or switch these on/off, or set keys) in atlas.config.json under \"sources\", using the same fields; an entry with the same id changes the one here. See README > Data sources.",
+ "sources": [
+  {
+   "id": "mnmatlas",
+   "kind": "mnmatlas-git",
+   "role": "map",
+   "name": "MnM Atlas",
+   "url": "https://github.com/ocombe/mnmatlas.git",
+   "home": "https://www.mnmatlas.com",
+   "license": "data published in the MnM Atlas repository",
+   "enabled": true
+  },
+  {
+   "id": "miraheze",
+   "kind": "mediawiki",
+   "role": "drops",
+   "name": "Monsters and Memories Wiki (Miraheze)",
+   "api": "https://monstersandmemories.miraheze.org/w/api.php",
+   "pages": "https://monstersandmemories.miraheze.org/wiki/",
+   "home": "https://monstersandmemories.miraheze.org/wiki/Main_Page",
+   "license": "CC BY-SA 4.0",
+   "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+   "templates": {"mob": "Namedmobpage", "mob_loot": ["known_loot", "rare_loot", "loot"], "item": "ItemBox", "item_page": "Itempage"},
+   "enabled": true
+  },
+  {
+   "id": "mnmwiki",
+   "kind": "mnmwiki-partner",
+   "role": "drops",
+   "name": "Monsters and Memories Wiki (monstersandmemories.wiki)",
+   "api": "https://monstersandmemories.wiki/api/partner/v1/",
+   "home": "https://monstersandmemories.wiki",
+   "license": "used under the wiki's Partner API terms",
+   "credit": "Data from the Monsters and Memories Wiki",
+   "key_env": "MNMWIKI_KEY",
+   "_note": "Needs a key from a wiki Site Admin: put it in atlas.config.json as {\"id\": \"mnmwiki\", \"enabled\": true, \"key\": \"mnmp_...\"} or in the MNMWIKI_KEY environment variable.",
+   "enabled": false
+  }
+ ]
+}

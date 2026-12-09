@@ -156,8 +156,8 @@ Harbor Sewers) are marked as such on the overview, and get no routes.
 * **Recommended zone levels and connections** come from the wiki's zone list, cross-checked with
   [cogm.app](https://cogm.app/monsters-and-memories/map). When the wiki gives no level, one is estimated from the
   middle 70% of the zone's mob levels and marked `*`.
-* **Named-mob loot and item stats** come from the
-  [Monsters and Memories Wiki on Miraheze](https://monstersandmemories.miraheze.org/wiki/Main_Page), licensed
+* **Named-mob loot and item stats** come from every enabled drops source (see [Data sources](#data-sources));
+  by default the [Monsters and Memories Wiki on Miraheze](https://monstersandmemories.miraheze.org/wiki/Main_Page), licensed
   [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). They are read through the wiki's API (at most one
   request a second), cached in `src/wiki-cache/` and refreshed weekly. They are then filtered: gear needs a slot plus
   stats, magic or an effect; materials need no slot, no vendor selling them, at most 8 sources, and a
@@ -167,6 +167,51 @@ Harbor Sewers) are marked as such on the overview, and get no routes.
 This project downloads that data onto your own machine when you build. The MnM Atlas repository doesn't state a
 licence, so **ask its maintainer before publishing the generated maps** anywhere public. Unofficial fan project,
 not affiliated with Niche Worlds Cult. The Kalam font is under the SIL Open Font License (`fonts/OFL-Kalam.txt`).
+
+## Data sources
+
+Nothing is tied to one site. The sources are listed in [`sources.json`](sources.json), and you add your own, or
+switch one on or off, under `"sources"` in `atlas.config.json`. An entry with the same `id` as a default changes
+that default; a new `id` adds a source. Run `python build.py --sources` to see what's in use.
+
+| Kind | Role | What it reads |
+|---|---|---|
+| `mnmatlas-git` | map | A git repository in the MnM Atlas data format: walk grids, markers, world map (one is used). |
+| `mediawiki` | drops | Any MediaWiki wiki whose named-mob and item pages use infobox templates. |
+| `mnmwiki-partner` | drops | The [monstersandmemories.wiki Partner API](https://monstersandmemories.wiki/api/partner/v1/docs) (needs a key). |
+| `markers-url` | markers | A JSON file of extra map markers, at a URL or a local path. |
+
+**Drops** from every enabled source are merged. Each item links to every source with a page for it, the first
+source in the list that can describe it supplies the stats, and the credits on every page are generated from the
+sources that were actually used. A source that is down or refuses the request is skipped, and the build goes on.
+
+Examples for `atlas.config.json`:
+
+```json
+"sources": [
+  {"id": "mnmwiki", "enabled": true, "key": "mnmp_your_key_here"},
+
+  {"id": "another-wiki", "kind": "mediawiki", "name": "Some Other MnM Wiki",
+   "api": "https://wiki.example.org/api.php", "pages": "https://wiki.example.org/wiki/",
+   "home": "https://wiki.example.org", "license": "CC BY-SA 4.0",
+   "templates": {"mob": "NPC", "mob_loot": ["drops"], "item": "Item", "item_page": "Item"}},
+
+  {"id": "guild-camps", "kind": "markers-url", "name": "Our guild's camp list",
+   "url": "https://example.org/mnm-camps.json", "home": "https://example.org"},
+
+  {"id": "miraheze", "enabled": false}
+]
+```
+
+A **markers** file maps zone ids to markers in the same format as [`extras/`](extras/README.md):
+`{"night-harbor": [{"id": "...", "name": "...", "category": "Mob camp", "x": 1200, "y": 840, "levels": [10, 14]}]}`.
+It's downloaded on every build and update, and a change triggers a redraw. Keep keys in `atlas.config.json`, which
+is never committed, or in the environment variable the source names (`MNMWIKI_KEY` for the partner API). A new kind
+of site needs a small adapter class in [`tools/sources.py`](tools/sources.py): `loot(mob names)` and
+`items(item names)` for drops.
+
+Before adding a source, check its terms: only use sites that allow it (an open licence or an API meant for fan
+sites), and credit them as they ask.
 
 ## How it works
 

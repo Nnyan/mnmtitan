@@ -173,9 +173,12 @@ class Zone:
         self.levels = level_list(m)
         self.default = m.get('defaultLevel') or self.levels[0]['id']
         self.titles = {l['id']: l.get('title') or short_level(l['id']) for l in self.levels}
-        extra = HERE.parent / 'extras' / f"{m['id']}.json"
-        if extra.exists():
-            self.markers = self.markers + [x for x in rjson(extra) if not str(x.get('id', '')).startswith('_')]
+        # your own extras/ first, then every community "markers" source (see sources.json)
+        import sources
+        for d in [HERE.parent / 'extras', *sources.marker_dirs()]:
+            extra = d / f"{m['id']}.json"
+            if extra.exists():
+                self.markers = self.markers + [x for x in rjson(extra) if not str(x.get('id', '')).startswith('_')]
         # stairs/ladders/lifts that join two floors share one letter on both sheets
         order = {l['id']: k for k, l in enumerate(self.levels)}
         byid = {x['id']: x for x in self.markers if 'id' in x}

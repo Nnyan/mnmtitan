@@ -8,8 +8,22 @@ from pathlib import Path
 from html import escape
 
 STAMP = time.strftime('%Y%m%d%H%M%S')
-WIKI_CREDIT = ('Item and drop data: <a href="https://monstersandmemories.miraheze.org/wiki/Main_Page">Monsters and Memories Wiki</a> '
-               '(<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>), filtered to stat gear and rare materials.')
+import sources as data_sources
+
+
+def credits(drop_sources):
+    """Attribution for every source the atlas was built from, generated from sources.json + atlas.config.json."""
+    maps = data_sources.by_role('map')
+    marks = [s for s in data_sources.by_role('markers') if (data_sources.cache_dir(s) / 'markers').exists()]
+    bits = []
+    if maps:
+        bits.append('Terrain and markers: ' + data_sources.credit(maps[0]) + '.')
+    if marks:
+        bits.append('Extra markers: ' + ', '.join(data_sources.credit(s) for s in marks) + '.')
+    if drop_sources:
+        bits.append('Item and drop data: ' + ', '.join(data_sources.credit(s) for s in drop_sources)
+                    + ', filtered to stat gear and rare materials.')
+    return ' '.join(bits)
 
 # layer id -> (label, on by default)
 LAYERS = [
@@ -202,7 +216,11 @@ def main(out):
     idx = json.loads((out / 'index.json').read_text(encoding='utf8'))
     zones = {z['id']: z for z in json.loads((out / 'zones.json').read_text(encoding='utf8'))['zones']}
     dj = out / 'drops.json'
-    drops = json.loads(dj.read_text(encoding='utf8'))['items'] if dj.exists() else []
+    dmeta = json.loads(dj.read_text(encoding='utf8')) if dj.exists() else {}
+    drops = dmeta.get('items', [])
+    # older drops.json files only knew the Miraheze wiki
+    drop_srcs = dmeta.get('sources') or ([s for s in data_sources.load_sources(False) if s['id'] == 'miraheze'] if drops else [])
+    WIKI_CREDIT = credits(drop_srcs)
     by_zone = {}
     for r in idx:
         by_zone.setdefault(r['zone'], []).append(r)
@@ -271,10 +289,12 @@ def main(out):
     for e in drops:
         ds = '<br>'.join(f'<a href="{page_of.get(d["sheet"], d["zone"])}.html#find={find_xy(idx, d)}">{escape(d["mob"])}</a> '
                          f'<span class="hint">{escape(d["zone_title"])} {d["ref"]}</span>' for d in e['droppers'] if d.get('sheet'))
-        rows.append(f'<tr data-k="{e["kind"]}"><td><a href="{e["url"]}">{escape(e["name"])}</a></td><td>{"Gear" if e["kind"] == "gear" else "Material"}</td>'
+        also = ' '.join(f'<a class="hint" href="{escape(l["url"])}" title="{escape(l.get("name") or l["source"])}">[{escape(l["source"])}]</a>'
+                        for l in e.get('links', [])[1:])
+        rows.append(f'<tr data-k="{e["kind"]}"><td><a href="{e["url"]}">{escape(e["name"])}</a> {also}</td><td>{"Gear" if e["kind"] == "gear" else "Material"}</td>'
                     f'<td>{escape(e["summary"])}</td><td>{escape(" ".join(e["flags"]))}</td><td>{ds}</td></tr>')
     filt = ('<p style="margin:12px 20px 0"><button class="btn on" data-f="">All</button> <button class="btn" data-f="gear">Gear</button> '
-            '<button class="btn" data-f="material">Materials</button> <span class="hint">Item names link to the wiki; mob names jump to the spot on the map.</span></p>'
+            '<button class="btn" data-f="material">Materials</button> <span class="hint">Item names link to the wiki (other sources that have it in [brackets]); mob names jump to the spot on the map.</span></p>'
             '<script>document.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{document.querySelectorAll("[data-f]").forEach(x=>x.classList.toggle("on",x===b));'
             'document.querySelectorAll("tr[data-k]").forEach(r=>r.style.display=!b.dataset.f||r.dataset.k===b.dataset.f?"":"none")})</script>')
     body = (filt + '<table><tr><th>Item</th><th>Type</th><th>Stats</th><th>Flags</th><th>Dropped by</th></tr>' + ''.join(rows) + '</table>'
@@ -298,7 +318,7 @@ def main(out):
             '<a href="print/atlas.a4.pdf">A4</a> · <a href="print/atlas.tabloid.pdf">11×17</a> · <a href="print/atlas.a3.pdf">A3</a></span>'
             '<table><tr><th>Zone</th><th>Type</th><th>Recommended Lv</th><th>Mob levels</th><th>Ports</th><th>Floors</th><th>Connects to</th></tr>'
             + ''.join(rows) + '</table><p class="credit">W = wizard portal · D = druid ring · E = wizard Exodus spot · '
-            '* = estimated from mob levels. Terrain traced from the MnM Atlas walk data; markers from the MnM Atlas community. '
+            '* = estimated from mob levels. '
             f'{WIKI_CREDIT} Unofficial fan maps.</p>')
     st = {}
     try:
