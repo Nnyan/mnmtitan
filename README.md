@@ -1,0 +1,151 @@
+# Monsters & Memories — hand-drawn atlas
+
+Flat colour-blocked, pencil-style navigation maps of every charted Monsters & Memories zone, built in the spirit
+of the classic EQ Atlas maps: zone lines, numbered camps with level ranges, named mobs labelled on the map,
+teleporters and floor links you can follow, wizard/druid portal spots, and a zone-connection overview.
+
+Everything is drawn from data, not traced by hand, so a rebuild picks up new community markers automatically.
+
+## Install
+
+**Windows:** double-click **`install.cmd`**.
+**macOS / Linux:** open a terminal in this folder and run `./install.sh`.
+
+The installer:
+
+1. Checks for **Python 3.10+**, **Git** and **Edge/Chrome/Chromium**, and offers to install whatever is missing:
+   winget on Windows; Homebrew, apt, dnf or pacman on macOS and Linux.
+2. Creates a private Python environment in `.venv` and installs the latest compatible packages. Your system Python
+   is left alone.
+3. Asks whether you want print PDFs (they add 20–40 minutes to each full rebuild) and saves that choice in
+   `atlas.config.json`.
+4. Downloads the **latest** MnM Atlas data and wiki pages, and builds the atlas.
+5. Adds shortcuts: a **MnM Atlas** shortcut on the Desktop and a Start menu folder on Windows (including *Update
+   now*, the update log and *Uninstall*), or an applications-menu entry on Linux.
+6. Schedules a **daily update check**: Task Scheduler at 06:30 and 15 minutes after sign-in on Windows, cron at
+   06:30 on macOS and Linux.
+
+Options: `install.cmd -NoPdf`, `-Yes` (no questions), `-UpdateTime 21:00`, `-NoSchedule`, `-NoShortcut`, and
+`-Uninstall`. For `install.sh` use `--no-pdf`, `--yes`, `--no-schedule` and `--uninstall`.
+
+### Staying up to date
+
+The daily check runs `build.py --update`, which:
+
+* updates this project's code, if you installed it with `git clone`;
+* upgrades the Python packages, once a week;
+* fetches the latest MnM Atlas data, and rebuilds everything if it changed (or if the code changed);
+* otherwise refreshes the wiki drop data once it's a week old, which takes about a minute;
+* otherwise does nothing.
+
+What it did is written to `logs/update.log`, and the index page shows the date of the map data and of the last
+build. To update by hand, use the **Update MnM Atlas now** shortcut or run `.venv\Scripts\python build.py --update`.
+
+## Manual setup (if you'd rather not use the installer)
+
+```
+pip install -r requirements.txt
+python build.py --serve
+```
+
+You can also skip the server and just open `out/index.html` straight from disk.
+
+| Command | What it does |
+|---|---|
+| `python build.py` | update data, draw everything, PNG + PDF, build the pages |
+| `python build.py --serve` | same, then open it at http://localhost:8000 |
+| `python build.py --serve-only` | serve what's already built |
+| `python build.py --zones scarwood night-harbor --no-pdf` | quick redraw of a few zones |
+| `python build.py --papers letter` | PDFs for one paper size only |
+| `python build.py --update` | check every source and rebuild only what changed (this is what the daily task runs) |
+| `python build.py --offline` | don't fetch new data (uses the cached map data and wiki pages) |
+| `python build.py --no-drops` | skip the wiki drop table, so item search is off |
+
+## Browsing
+
+`out/index.html` lists every zone with its recommended level, mob levels, portal types and connections. Each
+zone page shows the map as SVG, so it stays sharp at any zoom: scroll to zoom, drag to pan, double-click to fit,
+and use the floor tabs for multi-level dungeons. `overview.html` is the zone-connection map.
+
+### Layers
+
+Each zone page has a **☰ Layers** panel, so you can switch off what you don't need. The layers are place names,
+camps, camp levels, named mobs, named labels, outlier flags, hazards, NPCs and vendors, services, secrets,
+teleporters and stairs, exits, portals, grid, compass and legend. The panel also has presets:
+
+* **Clean**: terrain, exits and grid only.
+* **Hunting**: camps, named mobs, levels, outliers, portals and exits.
+* **Town**: places, NPCs, services and teleporters.
+* **All**: everything.
+
+Your choice is remembered from page to page, and the *print* button prints what you see. The ready-made PDFs
+always include every layer.
+
+### Search
+
+Every page has a search box (press `/` to jump to it). It searches zones, camps, named mobs, NPCs and vendors
+(by name, role or what they sell), places, exits, portals, and **notable drops**. Pick a result and the right map
+and floor open, zoomed to the spot with a pulsing red ring. Hidden layers switch back on if needed. Item results
+link to the item's wiki page and list each named mob that drops it, each with a link to its spot.
+
+`items.html` lists every notable drop: about 1,060 gear pieces with stats, and a few dozen rare crafting
+materials. You can filter it to gear or materials. Vendor junk, quest items and keys are left out.
+
+## Printing
+
+Every map is exported as an **edge-to-edge vector PDF** in `out/print/`, turned to suit its shape, on four paper
+sizes: `*.letter.pdf`, `*.a4.pdf`, `*.tabloid.pdf` (11×17) and `*.a3.pdf`. `atlas.<paper>.pdf` is the whole
+set in one file: the zone-connection map first, then every zone and floor.
+
+For true edge-to-edge prints, choose your printer's **borderless** option and **100% / actual size** scaling.
+You can also print straight from a zone page with the *print* button (the page sets zero margins).
+
+## Reading a map
+
+* **Red circles**: mob camps with their level range (`L25–26`).
+* **Purple double diamonds**: named mobs, with the name and level written beside them.
+* **Red `!`**: an outlier, a mob well above the zone's recommended level. Outliers are also listed in the legend.
+* **W / D / E medallions**: wizard portal landing, druid ring, wizard Exodus spot.
+* **Teal ★**: teleporter, with its destination in the pill.
+* **Lettered circles**: stairs, ladders and lifts. The same letter marks both ends, so **A** on Floor 1 is
+  **A** on Floor 2.
+* **Boxed callouts**: zone lines and dungeon entrances. They are also listed under *Getting around*.
+* **Grid**: A–H across and 1–n down. Every legend entry gives its square, e.g. `D3`.
+* Green bands show elevation, hatched grey-brown shows cliffs and impassable ground, and blue shows swimmable water.
+  A dashed ring means the spot is approximate.
+
+## Adding missing spots
+
+Put a `<zone-id>.json` file in `extras/` to add camps, teleporters or entrances that the source data doesn't
+have yet; see `extras/README.md`. Zones that are announced but not in the game yet (for example the Night
+Harbor Sewers) are marked as such on the overview, and get no routes.
+
+## Where the data comes from
+
+* **Terrain** is traced from the walk grids (`ground.bin`) published with [MnM Atlas](https://www.mnmatlas.com)
+  ([source](https://github.com/ocombe/mnmatlas)).
+* **Markers** (camps, named, NPCs, exits, portals) are the MnM Atlas community markers, many linked to the
+  [Monsters and Memories Wiki](https://monstersandmemories.wiki).
+* **Recommended zone levels and connections** come from the wiki's zone list, cross-checked with
+  [cogm.app](https://cogm.app/monsters-and-memories/map). When the wiki gives no level, one is estimated from the
+  middle 70% of the zone's mob levels and marked `*`.
+* **Named-mob loot and item stats** come from the
+  [Monsters and Memories Wiki on Miraheze](https://monstersandmemories.miraheze.org/wiki/Main_Page), licensed
+  [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). They are read through the wiki's API (at most one
+  request a second), cached in `src/wiki-cache/` and refreshed weekly. They are then filtered: gear needs a slot plus
+  stats, magic or an effect; materials need no slot, no vendor selling them, at most 8 sources, and a
+  material-sounding name. The generated drop table (`out/drops.json`, `items.html`, `search-index.js`) is an
+  adaptation of wiki content, so it carries the same licence: credit the wiki and keep CC BY-SA if you share it.
+
+This project downloads that data onto your own machine when you build. The MnM Atlas repository doesn't state a
+licence, so **ask its maintainer before publishing the generated maps** anywhere public. Unofficial fan project,
+not affiliated with Niche Worlds Cult. The Kalam font is under the SIL Open Font License (`fonts/OFL-Kalam.txt`).
+
+## How it works
+
+`tools/ground.py` decodes the walk grids, and `tools/render.py` turns them into colour-blocked terrain (scikit-image
+contours, elevation bands, water and cliffs), with the hand-drawn wobble baked into the vector paths
+(`tools/rough.py`). It then places badges, labels and callouts so they don't collide. `tools/zones_meta.py` builds
+the zone table, `tools/overview.py` draws the connection map, `tools/topng.py` and `tools/topdf.py` export through
+headless Edge or Chrome, `tools/wiki.py` and `tools/drops.py` build the drop table from the wiki, and `tools/site.py`
+writes the HTML viewer: inline SVG with layers, search and jump-to.

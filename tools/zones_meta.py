@@ -1,0 +1,108 @@
+"""Build out/zones.json: per-zone type, level ranges, connections and portal spots.
+
+Recommended levels: Monsters and Memories Wiki zone index (cross-checked with cogm.app), Dec 2026.
+Mob levels: computed from MnM Atlas camp / named markers. Connections: atlas exit labels + wiki/cogm lists.
+"""
+import json, re, os, glob, sys
+from pathlib import Path
+
+# id: (type, recommended range or None, region)   type: city | outdoor | dungeon
+WIKI = {
+    'night-harbor': ('city', '1–50', 'surface'), 'faelindral': ('city', '1+', 'surface'),
+    'sungreet-strand': ('outdoor', None, 'surface'), 'shaded-dunes': ('outdoor', None, 'surface'),
+    'fallen-pass': ('outdoor', '19–44', 'surface'), 'glass-flats': ('outdoor', '20+', 'surface'),
+    'vale-of-zintar': ('outdoor', '18–50', 'surface'), 'shallow-shoals': ('outdoor', '25–50', 'surface'),
+    'evershade-weald': ('outdoor', '1+', 'surface'), 'keepers-bight': ('outdoor', '5+', 'surface'),
+    'scarwood': ('outdoor', '24–50', 'surface'), 'glinting-hollow': ('outdoor', '38+', 'surface'),
+    'tel-ekir': ('dungeon', '10–35', 'surface'), 'wyrmsbane-tomb': ('dungeon', '3–15', 'surface'),
+    'ancient-crypt': ('dungeon', '12–22', 'surface'), 'infested-crypt': ('dungeon', '8–16', 'surface'),
+    'grain-cellar': ('dungeon', '32–36', 'surface'), 'fallen-watch': ('dungeon', '50+', 'surface'),
+    'grimtide-sanctum': ('dungeon', '48+', 'surface'), 'sunken-resort': ('dungeon', '29–38', 'surface'),
+    'blacktide-bay': ('dungeon', '10–30', 'surface'), 'ashenhold': ('dungeon', '15–40', 'surface'),
+    'undead-keep': ('dungeon', None, 'surface'),
+    'underdocks': ('city', '1–50', 'deep'), 'ail-vorith': ('city', '1–50', 'deep'),
+    'caves-of-irem': ('outdoor', None, 'deep'), 'great-cavern-sea': ('outdoor', None, 'deep'),
+    'rothold': ('dungeon', '30–45', 'deep'), 'blind-midden': ('dungeon', '3–16', 'deep'),
+    # zones with no atlas map yet
+    'night-harbor-sewers': ('dungeon', None, 'surface'), 'fields-of-the-lost': ('outdoor', None, 'surface'),
+}
+TITLES = {'night-harbor-sewers': 'Night Harbor Sewers', 'fields-of-the-lost': 'Fields of the Lost'}
+EXTRA_LINKS = [('night-harbor', 'night-harbor-sewers'), ('night-harbor-sewers', 'underdocks'),
+               ('scarwood', 'fields-of-the-lost'), ('rothold', 'fields-of-the-lost'),
+               ('evershade-weald', 'faelindral')]
+PLANNED = {'night-harbor-sewers'}   # announced but not in the game yet
+BOAT = {frozenset(('night-harbor', 'shaded-dunes'))}
+NAME_TO_ID = {'to fields of the lost': 'fields-of-the-lost'}
+
+
+def portal_kind(m):
+    t = (m['name'] + ' ' + m.get('note', '')).lower()
+    if 'druid portal' in t or ('druid' in t and 'ring' in t and m['category'] == 'Teleporter'):
+        return 'druid'
+    if re.search(r'wizard\w*.{0,10}(portal|port\b|spire|landing)', t) and m['category'] == 'Teleporter':
+        return 'wizard'
+    if 'exodus' in t and m['category'] in ('Respawn point', 'Teleporter'):
+        return 'exodus'
+    return None
+
+
+def main(site, out):
+    site, out = Path(site), Path(out)
+    maps = {m['id']: m for m in json.loads((site / 'data/maps.json').read_text(encoding='utf8'))['maps']}
+    zones = {}
+    for zid, (typ, rec, region) in WIKI.items():
+        m = maps.get(zid)
+        zones[zid] = dict(id=zid, title=(m['title'] if m else TITLES[zid]), type=typ, region=region,
+                          recommended=rec, mapped=bool(m), planned=zid in PLANNED, links=set(), portals=[], mob_min=None, mob_max=None)
+    links = set()
+    for zid, m in maps.items():
+        if zid not in zones:
+            continue
+        files = {m.get('labelsFile')} | {l.get('labelsFile') for l in m.get('levels', [])}
+        for f in filter(None, files):
+            p = site / f
+            if not p.exists():
+                continue
+            d = json.loads(p.read_text(encoding='utf8'))
+            for l in (d['labels'] if isinstance(d, dict) else d):
+                if l.get('kind') != 'exit':
+                    continue
+                to = l.get('toMap') or NAME_TO_ID.get(l['name'].lower())
+                if to in zones and to != zid:
+                    links.add(frozenset((zid, to)))
+        mk = m.get('markersFile')
+        if mk and (site / mk).exists():
+            lv = []
+            for x in json.loads((site / mk).read_text(encoding='utf8')):
+                k = portal_kind(x)
+                if k:
+                    zones[zid]['portals'].append(dict(kind=k, name=x['name'], level=x.get('level'), x=x['x'], y=x['y']))
+                if x['category'] in ('Mob camp', 'Named mob') and isinstance(x.get('levels'), list):
+                    lv += [v for v in x['levels'] if isinstance(v, (int, float))]
+                if x.get('toMap') in zones and x['toMap'] != zid:
+                    links.add(frozenset((zid, x['toMap'])))
+            zones[zid]['_lv'] = [int(v) for v in lv]
+            if lv:
+                zones[zid]['mob_min'], zones[zid]['mob_max'] = int(min(lv)), int(max(lv))
+    for a, b in EXTRA_LINKS:
+        links.add(frozenset((a, b)))
+    for z in zones.values():
+        if not z['recommended'] and z['mob_min'] is not None:
+            lv = sorted(z['_lv']); lo = lv[int(len(lv) * .15)]; hi = lv[min(len(lv) - 1, int(len(lv) * .85))]
+            z['recommended'] = f"{lo}–{hi}"
+            z['rec_source'] = 'estimated from mob levels'
+        else:
+            z['rec_source'] = 'wiki' if z['recommended'] else None
+        z['links'] = sorted(next(iter(l - {z['id']})) for l in links if z['id'] in l)
+    for z in zones.values():
+        z.pop('_lv', None)
+    edges = [dict(a=sorted(l)[0], b=sorted(l)[1], boat=l in BOAT, planned=bool(l & PLANNED)) for l in links]
+    out.mkdir(parents=True, exist_ok=True)
+    (out / 'zones.json').write_text(json.dumps(dict(zones=list(zones.values()), edges=edges), indent=1, ensure_ascii=False), encoding='utf8')
+    for z in zones.values():
+        pk = ','.join(sorted({p['kind'] for p in z['portals']}))
+        print(f"{z['id']:22s} {z['type']:8s} rec {str(z['recommended']):7s} mobs {z['mob_min']}-{z['mob_max']}  portals[{pk}]  -> {len(z['links'])}")
+
+
+if __name__ == '__main__':
+    main(*sys.argv[1:3])

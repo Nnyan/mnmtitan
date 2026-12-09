@@ -1,0 +1,7 @@
+src/
+out/
+__pycache__/
+*.pyc
+.venv/
+logs/
+atlas.config.json
