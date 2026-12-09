@@ -52,8 +52,16 @@ class Wiki:
         if not self.offline:
             for i in range(0, len(want), 50):
                 chunk = want[i:i + 50]
-                d = self._get({'action': 'query', 'prop': 'revisions', 'rvprop': 'content', 'rvslots': 'main',
-                               'redirects': 1, 'titles': '|'.join(chunk)})
+                try:
+                    d = self._get({'action': 'query', 'prop': 'revisions', 'rvprop': 'content', 'rvslots': 'main',
+                                   'redirects': 1, 'titles': '|'.join(chunk)})
+                except RuntimeError:
+                    # Some hosts (e.g. datacenter IPs) get a bot challenge instead of the API. Keep going with
+                    # whatever is cached rather than failing the build; the next run tries again.
+                    print(f'  wiki: unreachable from this machine; using cached pages '
+                          f'({len(self.pages)} cached, {len(want) - i} not refreshed)', flush=True)
+                    self.offline = True
+                    break
                 q = d.get('query', {})
                 alias = {}
                 for k in ('normalized', 'redirects'):
