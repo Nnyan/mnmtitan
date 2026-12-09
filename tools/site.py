@@ -309,7 +309,7 @@ def main(out):
     if st.get('data_date'):
         fresh = (f'<span class="hint">map data from {escape(st["data_date"][:10])} · built {escape(st.get("built_at", "")[:16].replace("T", " "))}'
                  f' · last checked {escape(st.get("checked_at", st.get("built_at", ""))[:16].replace("T", " "))}</span>')
-    (out / 'index.html').write_text(page('Monsters & Memories hand-drawn atlas', '<h1>Monsters &amp; Memories atlas</h1>' + fresh, body),
+    (out / 'index.html').write_text(page('MnM Titan: Monsters & Memories hand-drawn atlas', '<h1>MnM Titan <small>Monsters &amp; Memories hand-drawn atlas</small></h1>' + fresh, body),
                                     encoding='utf8')
     print('site pages:', len(list(out.glob('*.html'))), '· search entries:', len(S))
 

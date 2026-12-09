@@ -25,9 +25,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $Root = $PSScriptRoot
 Set-Location $Root
-$TaskName = 'MnM Atlas update'
-$StartMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'MnM Atlas'
-$DesktopLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'MnM Atlas.lnk'
+$TaskName = 'MnM Titan update'
+$StartMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'MnM Titan'
+$DesktopLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'MnM Titan.lnk'
 $Venv = Join-Path $Root '.venv'
 $VPy = Join-Path $Venv 'Scripts\python.exe'
 $VPyw = Join-Path $Venv 'Scripts\pythonw.exe'
@@ -58,7 +58,7 @@ function Winget-Install($id, $what) {
 
 # ------------------------------------------------------------------ uninstall
 if ($Uninstall) {
-  Step 'Removing MnM Atlas scheduled task and shortcuts'
+  Step 'Removing MnM Titan scheduled task and shortcuts'
   if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false; Say 'Scheduled update removed.'
   }
@@ -176,13 +176,13 @@ if (-not $NoShortcut) {
   $index = Join-Path $Root 'out\index.html'
   $mapIcon = "$env:SystemRoot\System32\shell32.dll,13"
   New-Lnk $DesktopLnk $index '' 'Monsters & Memories hand-drawn atlas' $mapIcon
-  New-Lnk (Join-Path $StartMenu 'MnM Atlas.lnk') $index '' 'Monsters & Memories hand-drawn atlas' $mapIcon
-  New-Lnk (Join-Path $StartMenu 'Update MnM Atlas now.lnk') $VPy "`"$Root\build.py`" --update" 'Check for new map and wiki data and rebuild' "$env:SystemRoot\System32\shell32.dll,238"
-  New-Lnk (Join-Path $StartMenu 'MnM Atlas update log.lnk') (Join-Path $Root 'logs\update.log') '' 'What the daily update did' ''
-  New-Lnk (Join-Path $StartMenu 'Uninstall MnM Atlas.lnk') 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -File `"$Root\install.ps1`" -Uninstall" 'Remove the scheduled update and shortcuts' ''
+  New-Lnk (Join-Path $StartMenu 'MnM Titan.lnk') $index '' 'Monsters & Memories hand-drawn atlas' $mapIcon
+  New-Lnk (Join-Path $StartMenu 'Update MnM Titan now.lnk') $VPy "`"$Root\build.py`" --update" 'Check for new map and wiki data and rebuild' "$env:SystemRoot\System32\shell32.dll,238"
+  New-Lnk (Join-Path $StartMenu 'MnM Titan update log.lnk') (Join-Path $Root 'logs\update.log') '' 'What the daily update did' ''
+  New-Lnk (Join-Path $StartMenu 'Uninstall MnM Titan.lnk') 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -File `"$Root\install.ps1`" -Uninstall" 'Remove the scheduled update and shortcuts' ''
   New-Item -ItemType Directory -Force (Join-Path $Root 'logs') | Out-Null
   if (-not (Test-Path (Join-Path $Root 'logs\update.log'))) { Set-Content (Join-Path $Root 'logs\update.log') 'No update has run yet.' }
-  Say 'Desktop: "MnM Atlas"   Start menu: MnM Atlas folder' 'Green'
+  Say 'Desktop: "MnM Titan"   Start menu: MnM Titan folder' 'Green'
 }
 
 # ------------------------------------------------------------------ daily update check
@@ -196,12 +196,12 @@ if (-not $NoSchedule) {
     -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 3) -MultipleInstances IgnoreNew
   $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
   Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $daily, $logon -Settings $settings -Principal $principal `
-    -Description 'Checks MnM Atlas, the Monsters and Memories Wiki and this project for updates, and rebuilds the atlas if anything changed.' -Force | Out-Null
+    -Description 'Checks the MnM Atlas map data, the Monsters and Memories Wiki and this project for updates, and rebuilds the atlas if anything changed.' -Force | Out-Null
   Say "Scheduled task '$TaskName' added (Task Scheduler > Task Scheduler Library)." 'Green'
 }
 
 Write-Host ''
 Say 'All set!' 'Green'
-Say "Open the atlas:  $Root\out\index.html  (or the 'MnM Atlas' shortcut)"
+Say "Open the atlas:  $Root\out\index.html  (or the 'MnM Titan' shortcut)"
 Say 'It checks for new data every day; see logs\update.log for what it did.'
 if (-not $Yes -and -not $SkipBuild -and (Test-Path (Join-Path $Root 'out\index.html')) -and (Ask 'Open the atlas now?')) { Start-Process (Join-Path $Root 'out\index.html') }

@@ -7,7 +7,7 @@ from pathlib import Path
 
 API = 'https://monstersandmemories.miraheze.org/w/api.php'
 PAGE_URL = 'https://monstersandmemories.miraheze.org/wiki/'
-UA = 'mnm-handdrawn-atlas/0.2 (personal fan map builder; runs locally)'
+UA = 'mnmtitan/0.3 (+https://github.com/Nnyan/mnmtitan; fan map builder, runs locally)'
 MAX_AGE = 7 * 86400          # refetch cached pages older than a week
 
 

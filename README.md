@@ -1,15 +1,21 @@
-# Monsters & Memories — hand-drawn atlas
+# MnM Titan — a hand-drawn Monsters & Memories atlas
 
 Flat colour-blocked, pencil-style navigation maps of every charted Monsters & Memories zone, built in the spirit
-of the classic EQ Atlas maps: zone lines, numbered camps with level ranges, named mobs labelled on the map,
+of the classic EQ Atlas maps on [EQTitan](http://eqtitan.com/), which inspired the name: zone lines, numbered camps with level ranges, named mobs labelled on the map,
 teleporters and floor links you can follow, wizard/druid portal spots, and a zone-connection overview.
 
 Everything is drawn from data, not traced by hand, so a rebuild picks up new community markers automatically.
+
+*A fan project. Not affiliated with EQTitan, the MnM Atlas project, the Monsters and Memories Wiki, or the makers
+of Monsters & Memories.*
 
 ## Install
 
 **Windows:** double-click **`install.cmd`**.
 **macOS / Linux:** open a terminal in this folder and run `./install.sh`.
+
+Get the folder with `git clone https://github.com/Nnyan/mnmtitan.git` so the daily update can also pull code
+fixes (a ZIP download works too, but only the map data will update).
 
 The installer:
 
@@ -20,7 +26,7 @@ The installer:
 3. Asks whether you want print PDFs (they add 20–40 minutes to each full rebuild) and saves that choice in
    `atlas.config.json`.
 4. Downloads the **latest** MnM Atlas data and wiki pages, and builds the atlas.
-5. Adds shortcuts: a **MnM Atlas** shortcut on the Desktop and a Start menu folder on Windows (including *Update
+5. Adds shortcuts: a **MnM Titan** shortcut on the Desktop and a Start menu folder on Windows (including *Update
    now*, the update log and *Uninstall*), or an applications-menu entry on Linux.
 6. Schedules a **daily update check**: Task Scheduler at 06:30 and 15 minutes after sign-in on Windows, cron at
    06:30 on macOS and Linux.
@@ -39,7 +45,7 @@ The daily check runs `build.py --update`, which:
 * otherwise does nothing.
 
 What it did is written to `logs/update.log`, and the index page shows the date of the map data and of the last
-build. To update by hand, use the **Update MnM Atlas now** shortcut or run `.venv\Scripts\python build.py --update`.
+build. To update by hand, use the **Update MnM Titan now** shortcut or run `.venv\Scripts\python build.py --update`.
 
 ## Manual setup (if you'd rather not use the installer)
 

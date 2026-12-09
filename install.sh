@@ -18,7 +18,7 @@ for a in "$@"; do
     --uninstall) UNINSTALL=1 ;; *) echo "Unknown option: $a"; exit 2 ;;
   esac
 done
-CRON_TAG="# mnm-atlas-update"
+CRON_TAG="# mnmtitan-update"
 
 say()  { printf '%s\n' "$*"; }
 step() { printf '\n\033[36m== %s\033[0m\n' "$*"; }
@@ -132,16 +132,16 @@ fi
 
 if [ "$(uname)" = Linux ]; then
   mkdir -p "$HOME/.local/share/applications"
-  cat > "$HOME/.local/share/applications/mnm-atlas.desktop" <<EOF
+  cat > "$HOME/.local/share/applications/mnmtitan.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=MnM Atlas
+Name=MnM Titan
 Comment=Monsters & Memories hand-drawn atlas
 Exec=xdg-open "$ROOT/out/index.html"
 Icon=applications-science
 Terminal=false
 EOF
-  ok "Added 'MnM Atlas' to your applications menu."
+  ok "Added 'MnM Titan' to your applications menu."
 fi
 
 echo
