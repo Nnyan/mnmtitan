@@ -6,6 +6,7 @@
     python build.py --update         # only rebuild if the online sources (or this project) changed
     python build.py --zones scarwood night-harbor --no-pdf    # quick redraw of a few zones
     python build.py --papers letter a4                        # only some PDF paper sizes
+    python build.py --wiki-sync      # refresh the wiki cache here and push it to a server (see wiki_push)
 
 Output lands in ./out (open out/index.html directly, or use --serve).
 Defaults can be set in atlas.config.json (written by the installer).
@@ -23,7 +24,11 @@ CONFIG = ROOT / 'atlas.config.json'
 LOGS = ROOT / 'logs'
 WIKI_CACHE = ROOT / 'src' / 'wiki-cache' / 'pages.json'
 WIKI_MAX_AGE = 7 * 86400
-DEFAULTS = {'pdf': True, 'png': True, 'papers': ['letter', 'a4', 'tabloid', 'a3'], 'drops': True}
+DEFAULTS = {'pdf': True, 'png': True, 'papers': ['letter', 'a4', 'tabloid', 'a3'], 'drops': True,
+            # False on hosts the wiki won't answer (it shows datacenter IPs a bot check); they use a pushed cache
+            'wiki_online': True,
+            # {"target": "user@host", "key": "~/.ssh/keyfile"}: after refreshing the wiki cache, send it there
+            'wiki_push': None}
 
 LOG = None                                   # set when running unattended (--update --log)
 NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
@@ -105,6 +110,27 @@ def wiki_stale():
     return any(now - v.get('at', 0) > WIKI_MAX_AGE for v in pages.values())
 
 
+def wiki_needs_refresh(cfg):
+    if cfg['wiki_online']:
+        return wiki_stale()
+    # offline host: refresh when a newer cache has been pushed in than the drop table was built from
+    drops = OUT / 'drops.json'
+    return WIKI_CACHE.exists() and (not drops.exists() or WIKI_CACHE.stat().st_mtime > drops.stat().st_mtime)
+
+
+def push_wiki(cfg):
+    p = cfg.get('wiki_push')
+    if not p or not WIKI_CACHE.exists():
+        return
+    key = os.path.expanduser(p.get('key', ''))
+    say(f'Sending the wiki cache to {p["target"]}.')
+    with open(WIKI_CACHE, 'rb') as f:
+        r = run('ssh', *(['-i', key] if key else []), '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes',
+                '-o', 'ConnectTimeout=30', p['target'], check=False, stdin=f)
+    say('Wiki cache sent.' if r.returncode == 0 else f'Sending the wiki cache failed ({r.returncode}).')
+    return r.returncode == 0
+
+
 def self_update():
     """If this project was installed from a git repository, pull its latest code."""
     if not (ROOT / '.git').exists() or not shutil.which('git'):
@@ -139,7 +165,7 @@ def build(a, cfg):
     py('render.py', SRC, OUT, *a.zones)
     py('overview.py', SRC, OUT)
     if cfg['drops']:
-        py('drops.py', SRC, OUT, *(['--offline'] if a.offline else []))
+        py('drops.py', SRC, OUT, *(['--offline'] if a.offline or not cfg['wiki_online'] else []))
     if cfg['png']:
         py('topng.py', OUT)
         py('topng.py', OUT, 'overview.svg')
@@ -180,13 +206,16 @@ def update(a, cfg):
         say(f'New map data ({(old or "none")[:7]} -> {new[:7]}, published {date}) or new code: full rebuild.')
         a.fetched = True                    # data already fetched above; wiki cache refreshes itself if stale
         build(a, cfg)
+        push_wiki(cfg)
         say('Update finished: atlas rebuilt.')
         return
-    if cfg['drops'] and wiki_stale():
-        say('Wiki pages are over a week old: refreshing drops and search.')
-        py('drops.py', SRC, OUT)
+    if cfg['drops'] and wiki_needs_refresh(cfg):
+        say('Wiki pages are over a week old: refreshing drops and search.' if cfg['wiki_online']
+            else 'A newer wiki cache was received: refreshing drops and search.')
+        py('drops.py', SRC, OUT, *([] if cfg['wiki_online'] else ['--offline']))
         write_state()
         py('site.py', OUT)
+        push_wiki(cfg)
         say('Update finished: drops and search refreshed.')
         return
     write_state(built=False)
@@ -218,6 +247,7 @@ def main():
     ap.add_argument('--offline', action='store_true', help="don't update the map data or wiki cache")
     ap.add_argument('--update', action='store_true', help='check the online sources and rebuild only if something changed')
     ap.add_argument('--log', action='store_true', help='write output to logs/update.log (used by the scheduled task)')
+    ap.add_argument('--wiki-sync', action='store_true', help='refresh the wiki cache (if a week old) and push it (wiki_push)')
     ap.add_argument('--no-restart', action='store_true', help=argparse.SUPPRESS)
     ap.add_argument('--serve', action='store_true', help='open the atlas in a browser when done')
     ap.add_argument('--serve-only', action='store_true', help="just serve what's already built")
@@ -236,7 +266,16 @@ def main():
             lf.replace(LOGS / 'update.old.log')
         LOG = open(lf, 'a', encoding='utf8')
     try:
-        if a.update:
+        if a.wiki_sync:
+            if not cfg.get('wiki_push'):
+                raise SystemExit('Set "wiki_push" in atlas.config.json first.')
+            if wiki_stale():
+                say('Refreshing the wiki cache.')
+                py('drops.py', SRC, OUT)
+                py('site.py', OUT)
+            if not push_wiki(cfg):
+                raise SystemExit(1)
+        elif a.update:
             update(a, cfg)
         else:
             build(a, cfg)

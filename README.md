@@ -47,6 +47,18 @@ The daily check runs `build.py --update`, which:
 What it did is written to `logs/update.log`, and the index page shows the date of the map data and of the last
 build. To update by hand, use the **Update MnM Titan now** shortcut or run `.venv\Scripts\python build.py --update`.
 
+### Hosting on a server
+
+The wiki shows many datacenter IPs a "checking your connection" page instead of its API, so a server may not be
+able to refresh the drop data itself. In that case let a home PC fetch the wiki and send the cache over SSH:
+
+* **On the server**, set `"wiki_online": false` in `atlas.config.json`, and add a key for the sync to the atlas
+  user's `~/.ssh/authorized_keys`, locked to the receiver so it can do nothing else:
+  `command="/path/to/.venv/bin/python /path/to/tools/receive_wiki_cache.py",restrict ssh-ed25519 AAAA... wiki-sync`
+* **On the PC**, set `"wiki_push": {"target": "user@server", "key": "~/.ssh/that_key"}` and run
+  `build.py --wiki-sync` weekly (it refreshes the cache if it's a week old, then sends it). The server checks
+  the file and refreshes its drops and search straight away.
+
 ## Manual setup (if you'd rather not use the installer)
 
 ```
