@@ -166,8 +166,9 @@ labelled every 25 m), hill shading, a real coastline with shallow water, and lab
 boxes. Named mobs are named at their spawn spot and camps sit off to the side on a thin leader line; levels are
 in the key's "Mobs and levels" list. The MnM Atlas draws its terrain at a slant, lifting each point up the page by
 its height, so this style drops that slant and moves every marker to match. Heights only exist for ground a
-player can reach, so cliffs and mountains have no contours: they get a shaded rocky relief instead, which is
-made up (higher the further from walkable ground, with noise for ridges) and only shows that nobody can go there.
+player can reach, so cliffs and mountains have no contours: they get a soft, partly see-through brown relief instead, a darker step
+of the high-ground colour. It is made up (rising gently from the edge of walkable ground) and only shows that
+nobody can go there.
 
 Everything on the sheet sits in a layer (`L-areas`, `L-paths`, `L-roads`, `L-camps`, `L-named`, `L-npcs`,
 `L-exits`, `L-places`, `L-contours`, `L-grid`) a viewer can hide. Mob areas and patrol paths come from the shapes
@@ -183,7 +184,10 @@ It is a trial for now and only covers single-floor outdoor zones. It isn't part 
     .venv/bin/python tools/topo.py src/mnmatlas out vale-of-zintar
     .venv/bin/python tools/topng.py out trial/vale-of-zintar.topo.svg
 
-The sheet lands in `out/trial/`. Its labels use Inter (SIL Open Font License, `fonts/OFL-Inter.txt`).
+The sheet lands in `out/trial/`. To look at it with pan, zoom and the layer menu, copy
+`tools/topo-preview/index.html` into `out/trial/preview/` with the sheets renamed `<zone>.svg`, and serve that
+folder. Project notes for whoever works on this next (goals, history, sources, how it fits together) are in
+[`docs/PROJECT.md`](docs/PROJECT.md). Its labels use Inter (SIL Open Font License, `fonts/OFL-Inter.txt`).
 
 ## Adding missing spots
 

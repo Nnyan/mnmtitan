@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vale of Zintar topographic map</title>
+<meta name="claude:search" content="Trial topographic maps of Monsters &amp; Memories zones (Vale of Zintar, Shaded Dunes), full screen with pan and zoom. A Layers menu switches mob roaming areas, patrol paths, roads and trails, camps, named mobs, NPCs, place names, contours and grid on and off. Looks like a printed survey sheet.">
+<style>
+/* VOICE calm survey sheet; IDEA a printed topo map on a light table; PICTURE the map itself, full screen;
+   COLOUR warm grey table, the map's own palette; TYPE system sans; LAYOUT slim bar with menus, map fills the rest */
+:root{color-scheme:light dark;--bg:light-dark(#e9e6e0,#2a2926);--ink:light-dark(#1f1d1a,#eeeae3);--bar:light-dark(#fbfaf7,#1d1c1a);--line:light-dark(#d8d3ca,#3b3935);--btn:light-dark(#fff,#2f2e2b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.4 Inter,"Segoe UI",Helvetica,Arial,sans-serif}
+header{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 14px;background:var(--bar);border-bottom:1px solid var(--line);position:relative;z-index:5}
+h1{font-size:17px;margin:0;font-weight:700}
+.sp{flex:1}
+select,button,summary{font:inherit;font-size:15px;min-height:40px;border:1px solid var(--line);border-radius:8px;background:var(--btn);color:inherit;cursor:pointer;padding:0 12px}
+button.z{font-size:18px;min-width:44px;padding:0}
+:is(select,button,summary):focus-visible{outline:2px solid #3e63ad;outline-offset:2px}
+details{position:relative}summary{list-style:none;display:flex;align-items:center}summary::-webkit-details-marker{display:none}
+.panel{position:absolute;right:0;top:46px;background:var(--bar);border:1px solid var(--line);border-radius:10px;padding:8px;min-width:250px;box-shadow:0 8px 24px #0003}
+.panel label{display:flex;gap:10px;align-items:center;padding:7px 8px;border-radius:6px;cursor:pointer}
+.panel label:hover{background:var(--bg)}.panel input{width:18px;height:18px;flex:none}
+.sw{width:22px;height:12px;border-radius:3px;flex:none}
+#view{flex:1;position:relative;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#view.drag{cursor:grabbing}#view ::selection{background:transparent}
+#view>svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.hint{position:absolute;left:12px;bottom:10px;font-size:13px;background:var(--bar);padding:4px 10px;border-radius:6px;opacity:.85;pointer-events:none}
+#msg{position:absolute;inset:0;display:grid;place-items:center;font-size:16px;pointer-events:none}#msg[hidden]{display:none}
+@media(max-width:600px){h1{flex-basis:100%}}
+</style></head><body>
+<header><h1>Topographic trial</h1>
+<select id="zone" aria-label="Zone"><option value="vale-of-zintar">Vale of Zintar</option><option value="shaded-dunes">Shaded Dunes</option></select>
+<span class="sp"></span>
+<details id="lay"><summary>Layers ▾</summary><div class="panel" id="lays"></div></details>
+<button class="z" id="zi" aria-label="Zoom in">+</button><button class="z" id="zo" aria-label="Zoom out">−</button><button id="zf">Fit</button></header>
+<div id="view"><div id="msg">Loading map…</div><div class="hint">Drag to pan · scroll or pinch to zoom</div></div>
+<script>{
+const LAYERS=[['areas','Mob areas (where they roam)','#c0392b55'],['paths','Patrol paths','#7d3c98'],['roads','Roads and trails','#6b4a2b'],
+ ['camps','Mob camps','#c0392b'],['named','Named mobs','#7d3c98'],['npcs','NPCs and services','#2e5f9e'],['exits','Zone lines and portals','#d06a00'],
+ ['places','Place names','#2b2620'],['contours','Contour lines','#8a6a48'],['grid','Coordinate grid','#3e63ad']];
+const v=document.getElementById('view'),msg=document.getElementById('msg');
+let off={};try{off=JSON.parse(localStorage.getItem('topo-layers-off')||'{}')}catch(e){}
+const css=document.createElement('style');document.head.append(css);
+const applyL=()=>{css.textContent=LAYERS.filter(l=>off[l[0]]).map(l=>`#view .L-${l[0]}{display:none}`).join('');try{localStorage.setItem('topo-layers-off',JSON.stringify(off))}catch(e){}};
+document.getElementById('lays').innerHTML=LAYERS.map(([k,t,c])=>`<label><input type="checkbox" data-k="${k}" ${off[k]?'':'checked'}><span class="sw" style="background:${c}"></span>${t}</label>`).join('');
+document.getElementById('lays').addEventListener('change',e=>{off[e.target.dataset.k]=!e.target.checked;applyL()});applyL();
+document.addEventListener('click',e=>{const d=document.getElementById('lay');if(d.open&&!d.contains(e.target))d.open=false});
+let s=null,H={x:0,y:0,w:1,h:1},b={...H};
+const set=()=>s&&s.setAttribute('viewBox',`${b.x} ${b.y} ${b.w} ${b.h}`);
+const fit=()=>{const r=v.clientWidth/v.clientHeight;let w=H.w,h=H.h;if(w/h<r)w=h*r;else h=w/r;b={x:H.x+(H.w-w)/2,y:H.y+(H.h-h)/2,w,h};set()};
+const pt=(cx,cy)=>{const r=v.getBoundingClientRect();return{x:b.x+(cx-r.left)/r.width*b.w,y:b.y+(cy-r.top)/r.height*b.h}};
+const zoom=(f,cx,cy)=>{const r=v.getBoundingClientRect();if(cx==null){cx=r.left+r.width/2;cy=r.top+r.height/2}
+ const p=pt(cx,cy),nw=Math.min(Math.max(b.w*f,120),H.w*2.5),k=nw/b.w;b={x:p.x-(p.x-b.x)*k,y:p.y-(p.y-b.y)*k,w:nw,h:b.h*k};set()};
+async function load(z){msg.hidden=false;msg.textContent='Loading map…';
+ try{const t=await (await fetch(z+'.svg')).text();s?.remove();v.insertAdjacentHTML('afterbegin',t);s=v.querySelector('svg');
+  const vb=s.getAttribute('viewBox').split(/\s+/).map(Number);H={x:vb[0],y:vb[1],w:vb[2],h:vb[3]};
+  s.removeAttribute('width');s.removeAttribute('height');s.setAttribute('preserveAspectRatio','xMidYMid meet');fit();msg.hidden=true;
+ }catch(e){msg.textContent='The map could not be loaded.'}}
+const sel=document.getElementById('zone');sel.onchange=()=>{location.hash=sel.value;load(sel.value)};
+const fromHash=()=>{const h=location.hash.slice(1);if([...sel.options].some(o=>o.value===h)&&h!==sel.value){sel.value=h;load(h)}};
+const h0=location.hash.slice(1);if([...sel.options].some(o=>o.value===h0))sel.value=h0;load(sel.value);addEventListener('hashchange',fromHash);
+v.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.exp(e.deltaY*0.0015),e.clientX,e.clientY)},{passive:false});
+const ps=new Map();let pinch=0;
+v.addEventListener('pointerdown',e=>{e.preventDefault();ps.set(e.pointerId,{x:e.clientX,y:e.clientY});v.setPointerCapture(e.pointerId);v.classList.add('drag');
+ if(ps.size==2){const[a,c]=[...ps.values()];pinch=Math.hypot(a.x-c.x,a.y-c.y)}});
+v.addEventListener('pointermove',e=>{const o=ps.get(e.pointerId);if(!o)return;const r=v.getBoundingClientRect();
+ if(ps.size==1){b.x-=(e.clientX-o.x)/r.width*b.w;b.y-=(e.clientY-o.y)/r.height*b.h;set()}
+ ps.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(ps.size==2){const[a,c]=[...ps.values()],d=Math.hypot(a.x-c.x,a.y-c.y);if(pinch)zoom(pinch/d,(a.x+c.x)/2,(a.y+c.y)/2);pinch=d}});
+const up=e=>{ps.delete(e.pointerId);pinch=0;if(!ps.size)v.classList.remove('drag')};
+v.addEventListener('pointerup',up);v.addEventListener('pointercancel',up);
+v.addEventListener('dblclick',e=>zoom(e.shiftKey?1.6:0.6,e.clientX,e.clientY));
+document.getElementById('zi').onclick=()=>zoom(0.7);document.getElementById('zo').onclick=()=>zoom(1.43);document.getElementById('zf').onclick=fit;
+addEventListener('keydown',e=>{if(e.target.tagName==='SELECT')return;if(e.key=='+'||e.key=='=')zoom(0.7);else if(e.key=='-')zoom(1.43);else if(e.key=='0')fit()});
+let lw=0;const ro=new ResizeObserver(()=>{if(!s){lw=v.clientWidth;return}if(!lw)fit();else{const k=v.clientWidth/lw;b.w*=k;b.h=b.w*v.clientHeight/v.clientWidth;set()}lw=v.clientWidth});ro.observe(v);
+}</script></body></html>

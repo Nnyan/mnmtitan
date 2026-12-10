@@ -4,7 +4,8 @@ on the map instead of in boxes.
 The MnM Atlas draws its terrain at a slant: every point is lifted up the page by its height, like an illustrated
 3D view. Here that height term is dropped, so the sheet is a plain orthographic plan in game metres (Unity world
 units), and every marker is moved to match. Heights come from the walk grid, which has one height every 3 m of
-ground a player can reach; ground nobody can reach (cliff tops, mountains) has no heights and is cross-hatched.
+ground a player can reach; ground nobody can reach (cliff tops, mountains) has no heights and gets a soft,
+see-through made-up relief instead (rock_relief).
 
 Usage: python topo.py <mnmatlas dir> <out dir> [zone ...]      (writes <out>/trial/<zone>.topo.svg)
 """
@@ -361,42 +362,40 @@ ARROW = {'north': '↑', 'south': '↓', 'east': '→', 'west': '←', 'up': '�
 
 # ---------------------------------------------------------------- the sheet
 
-ROCK_TINTS = {'desert': [(0, (222, 184, 132)), (.35, (196, 148, 96)), (.7, (163, 116, 74)), (1, (132, 92, 60))],
-              'temperate': [(0, (196, 186, 160)), (.4, (164, 150, 124)), (.75, (132, 120, 100)), (1, (108, 98, 84))]}
+ROCK_TINTS = {'desert': [(0, (204, 160, 108)), (.5, (184, 138, 90)), (1, (160, 116, 76))],
+              'temperate': [(0, (190, 178, 150)), (.5, (166, 154, 128)), (1, (140, 130, 110))]}
 
 
 def rock_relief(rock, ht, land, biome, seed=0):
-    """Colour for ground nobody can reach: there are no heights there, so a made-up rugged relief rises from the
-    edge of the walkable ground (steep at first, then rolling), shaded like the real terrain but harder."""
+    """Colour for ground nobody can reach: there are no heights there, so a made-up relief rises gently from the
+    edge of the walkable ground. Kept soft and partly see-through, a darker step of the high-ground wash, so it
+    reads as 'not walkable' without looking like solid mountains."""
     H, W = rock.shape
     dist, (ir, ic) = ndi.distance_transform_edt(rock, return_indices=True)
     base = ndi.gaussian_filter(ht[ir, ic], 30)        # nearest-edge height, softened (its seams are straight lines)
-    dist = ndi.gaussian_filter(dist, 10)               # and no crease where the edges' distances meet
+    dist = ndi.gaussian_filter(dist, 14)               # and no crease where the edges' distances meet
     rng = np.random.default_rng(seed)
     def noise(sig):
-        n = ndi.gaussian_filter(rng.standard_normal((H // 4 + 1, W // 4 + 1)).astype(np.float32), sig / 4)
-        n = np.kron(n / (n.std() or 1), np.ones((4, 4), np.float32))[:H, :W]
-        return ndi.gaussian_filter(n, 2)
-    ridges = 1 - np.abs(noise(14))           # ridged noise reads as crags
+        n = ndi.gaussian_filter(rng.standard_normal((H // 8 + 1, W // 8 + 1)).astype(np.float32), sig / 8)
+        n = np.kron(n / (n.std() or 1), np.ones((8, 8), np.float32))[:H, :W]
+        return ndi.gaussian_filter(n, 4)
     m_per_px = 1 / PX_PER_M
-    rise = 70 * (1 - np.exp(-dist * m_per_px / 35)) + 45 * (1 - np.exp(-dist * m_per_px / 260))
-    hr = base + rise * (0.75 + 0.25 * noise(60)) + 9 * ridges * np.clip(dist * m_per_px / 20, 0, 1) + 3 * noise(5)
-    t = np.clip(rise / 115 + .08 * noise(30), 0, 1)
+    rise = 60 * (1 - np.exp(-dist * m_per_px / 45)) + 40 * (1 - np.exp(-dist * m_per_px / 300))
+    hr = base + rise * (0.8 + 0.2 * noise(80))          # broad swells only: no crags or fine grain
+    t = np.clip(rise / 100 + .06 * noise(60), 0, 1)
     stops = ROCK_TINTS.get(biome, ROCK_TINTS['temperate'])
     rgb = np.zeros((H, W, 3), np.float32)
     for (t0, c0), (t1, c1) in zip(stops, stops[1:]):
         k = ((t >= t0) & (t <= t1))[..., None]
         f = ((t - t0) / (t1 - t0))[..., None]
         rgb = np.where(k, np.array(c0, np.float32) * (1 - f) + np.array(c1, np.float32) * f, rgb)
-    gy, gx = np.gradient(ndi.gaussian_filter(hr, 1.2), m_per_px)
+    gy, gx = np.gradient(ndi.gaussian_filter(hr, 6), m_per_px)
     slope = np.arctan(np.hypot(gx, gy))
     aspect = np.arctan2(-gx, gy)
-    sh = 0
-    for az_deg, wgt in ((315, .65), (255, .35)):   # two lights, as hand-shaded relief does
-        az = math.radians(az_deg)
-        sh = sh + wgt * (np.sin(math.radians(45)) * np.cos(slope) + np.cos(math.radians(45)) * np.sin(slope) * np.cos(az - aspect))
-    rgb *= np.clip(0.62 + 0.55 * sh, 0.55, 1.12)[..., None]
-    a = np.where(rock, 255, 0)
+    alt = math.radians(45)
+    sh = np.sin(alt) * np.cos(slope) + np.cos(alt) * np.sin(slope) * np.cos(math.radians(315) - aspect)
+    rgb *= np.clip(0.92 + 0.3 * (sh - np.sin(alt)), 0.8, 1.06)[..., None]
+    a = np.where(rock, 165 + 45 * np.clip(dist * m_per_px / 120, 0, 1), 0)   # see-through at the edge, firmer inside
     return rgb, a
 
 
@@ -1022,7 +1021,7 @@ def render_topo(site, m, out_dir):
                 'water': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["water"]}" stroke="{C["water_line"]}"/>',
                 'foul': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["foul"]}" stroke="{C["water_line"]}"/>',
                 'shallow': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["shallow"]}"/>',
-                'rock': f'<rect x="{x - 14}" y="{y - 8}" width="10" height="16" fill="#dcb684"/><rect x="{x - 4}" y="{y - 8}" width="9" height="16" fill="#b5875a"/>'
+                'rock': f'<rect x="{x - 14}" y="{y - 8}" width="10" height="16" fill="#d6b48a" fill-opacity=".85"/><rect x="{x - 4}" y="{y - 8}" width="9" height="16" fill="#b08660" fill-opacity=".85"/>'
                         f'<rect x="{x + 5}" y="{y - 8}" width="9" height="16" fill="#86603e"/><rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="none" stroke="{C["cliff"]}" stroke-width="1"/>',
                 'road': f'<path d="M{x - 14},{y}H{x + 14}" stroke="#fff" stroke-width="7"/><path d="M{x - 14},{y}H{x + 14}" stroke="{colr}" stroke-width="3.4"/>',
                 'road_est': f'<path d="M{x - 14},{y}H{x + 14}" stroke="#fff" stroke-width="7"/><path d="M{x - 14},{y}H{x + 14}" stroke="{colr}" stroke-width="3.4" stroke-dasharray="7 4"/>',
