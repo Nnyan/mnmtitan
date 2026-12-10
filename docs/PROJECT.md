@@ -157,29 +157,56 @@ Serve it with `python3 -m http.server` from that folder. Each run also writes `o
 single file with every sheet embedded (`window.TOPO_EMBED`). It opens straight from disk with no server, and is the
 file to hand the owner. The viewer has:
 * a zone picker, which remembers the last zone and supports `#zone` hash links;
-* pan and zoom;
-* a Layers menu, remembered in localStorage (`topo-layers-off`);
-* a **legend panel**, described below.
+* a **map that fills the window**, edge to edge. **Fit** fills the window and may crop the long side. You can zoom
+  out until the whole map shows, but no further. The map can't be panned off the screen. Outside the map there is
+  only the plain background: the sheet's white margins, title and drawn key are hidden.
+* three **compact cards**, opened from buttons in the bar, one at a time. Each card floats over the top-right
+  corner, about 300 px wide, and becomes a bottom sheet on phones. The open card and the text size are remembered.
+  Esc closes a card.
+  * **Layers:** check boxes for each layer, remembered in localStorage (`topo-layers-off`).
+  * **Legend:**
+    * the zone's levels and portals;
+    * the **mob level colours** used on this zone;
+    * a scale bar that follows the zoom;
+    * the map key in groups;
+    * notes and credits.
+    It has its own text size (A−/A+, or ctrl+wheel).
+  * **Mobs:**
+    * a filter box;
+    * one entry per mob name. A name with one camp is a single row. A name with several camps is a heading with
+      one row per camp, labelled "near <nearest place>" and sorted by level.
+    * named mobs listed under their camp, and loose named mobs at the end;
+    * no level text: the colour shows the level, and hovering shows the exact range.
+    Clicking a row zooms there and flashes a ring.
 
-**The legend panel is the default for every zone.** The viewer shows the legend in its own panel, beside the map
-on wide screens and below it on phones, instead of drawn under the map.
-* The panel scrolls separately from the map, and has its own text size (A−/A+, or ctrl+wheel). The panel can be
-  dragged wider and hidden; its size and on/off state are remembered.
-* The panel shows:
-  * the zone's levels and portals;
-  * a scale bar that follows the map zoom;
-  * the map key, in groups;
-  * "Mobs and levels", with a filter box. Camps that share a name are merged into one row, with "N camps".
-    Clicking a row zooms to it and flashes a ring; clicking again cycles through that name's camps.
-  * the credits.
+**Level colours (`BANDS` in topo.py, the same on every zone):**
+
+| Levels | Colour |
+|---|---|
+| 1–10 | green |
+| 11–20 | yellow-green |
+| 21–30 | gold |
+| 31–40 | orange |
+| 41–50 | red |
+| 51+ | plum |
+| no level in the data | grey |
+
+The colour is picked from the middle of the mob's level range. It fills the camp triangles and named-mob diamonds
+on the map, and the Mobs list. Named mobs well above the zone's level keep a red name. Many Vale of Zintar camps
+have no levels in the atlas data, so they are grey.
+
+**Grid numbers** sit just inside the map's edge (`L-grid` layer), not in the margin.
 
 Nothing needs setting up per zone:
-* `render_topo` writes the legend content as JSON into each sheet, in `<metadata id="topo-legend">`. This holds
-  the key symbols as SVG snippets, and the mob positions in map-local pixels, plus `offset`.
-* The sheet carries `data-map-view` (the map area without its title and key).
-* The title block and drawn key are in `<g id="sheet-title">` and `<g id="sheet-key">`. The viewer hides them,
-  but they stay in the file, so PNG and print exports are still the full sheet with its key.
-* Any new zone rendered by topo.py gets the same legend.
+* `render_topo` writes the legend content as JSON into each sheet, in `<metadata id="topo-legend">`:
+  * key symbols, as SVG snippets;
+  * level bands;
+  * mobs grouped by name, then by camp, with their positions in map-local pixels, plus `offset`.
+* The sheet carries `data-map-view` (the map rectangle).
+* The title block and drawn key are in `<g id="sheet-title">` and `<g id="sheet-key">`, and the margins are marked
+  `.sheet-margin`. The viewer hides all of these, but they stay in the file, so PNG and print exports are still the
+  full sheet with its key.
+* Any new zone rendered by topo.py gets the same viewer.
 
 **Visual checks.** The owner wants every visual change checked before it is shown. Do it with Playwright (Chromium
 is preinstalled on the cloud sandbox), taking screenshots of the whole sheet and of close-ups. While iterating,
@@ -283,6 +310,13 @@ This feedback came from several rounds on the Vale of Zintar topo sheet. Keep to
   * Most zones have roads; find them even where the atlas art makes them faint.
 * **Valleys should read as valleys.** Example: the way to the Keeper's Bight zone line is a narrow valley, like the
   way to Glass Flats.
+* **Viewer layout.**
+  * The map fills the browser area, with no page or white margins around it.
+  * Grid numbers sit on the inside edge of the map.
+  * Legend and Mobs each open by clicking, as compact panels (not wide columns).
+  * Mob levels are shown by a colour code, not as text. A mob name with several camps lists each camp separately
+    under that name.
+  * These settings are the template for every map: no per-zone tweaking.
 * The owner once asked for "paths", and an attempt that drew walking routes from the wizard portal to every zone
   line was **wrong**. They meant terrain (the valley) and real roads. Ask, or show a draft, when a request is open
   to more than one reading.
@@ -291,7 +325,9 @@ This feedback came from several rounds on the Vale of Zintar topo sheet. Keep to
 
 | Commit | What |
 |---|---|
-| (this) | Topo viewer: legend in its own panel (own zoom, grouped key, clickable mob list), embedded legend data, preview folder written by topo.py |
+| (this) | Topo viewer: map fills the window, grid numbers inside the edge, Layers/Legend/Mobs as compact cards, mobs coloured by level band, camps listed per camp under their name |
+| 54fc4f3 | Topo: one self-contained HTML file (`out/trial/topo-maps.html`) |
+| 0ba4d42 | Topo viewer: legend in its own panel, embedded legend data, preview folder written by topo.py |
 | ec922bc | Topo: soft see-through rock; project notes (this file); topo preview page in the repo |
 | 627ba7c | Topo: rock relief, smoother roads, estimated road links (amber), winding pieces dropped |
 | e218a1e | Topo: roads traced from atlas art, wiki-based mob areas for Vale, Keeper's Bight valley walls |
@@ -315,7 +351,7 @@ This feedback came from several rounds on the Vale of Zintar topo sheet. Keep to
    * Try every single-floor outdoor zone.
    * Multi-floor zones and dungeons aren't supported.
 3. **Bring the topo style into the build and site** (for example as a style switch on zone pages), once the owner
-   approves the look. Reuse the legend panel from `tools/topo-preview/index.html`, which reads the embedded legend
+   approves the look. Reuse the viewer (cards, level colours) from `tools/topo-preview/index.html`, which reads the embedded legend
    data. The main hand-drawn site (`site.py`) still shows its legend as a section below the map; the owner wants
    one consistent template.
 4. **Mob areas for other zones.** These come from atlas marker shapes (13 zones have them) or from `extras` written

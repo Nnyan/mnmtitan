@@ -2,145 +2,147 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Topographic zone maps</title>
-<meta name="claude:search" content="Trial topographic maps of Monsters &amp; Memories zones, full screen with pan and zoom, and a legend in its own panel with its own text size: zone levels, a live scale bar, the map key, and every mob camp and named mob with levels (click one to find it on the map). A Layers menu switches roaming areas, patrol paths, roads, camps, named mobs, NPCs, place names, contours and grid.">
+<meta name="claude:search" content="Trial topographic maps of Monsters &amp; Memories zones. The map fills the window, with pan and zoom. Compact cards open from the bar: Layers (switch roaming areas, patrol paths, roads, camps, named mobs, NPCs, place names, contours, grid), Legend (level colours, live scale bar, map key) and Mobs (every camp and named mob, coloured by level, click to find it on the map).">
 <style>
-/* VOICE calm survey sheet; IDEA a printed topo map on a light table with its legend card beside it;
-   PICTURE the map, full height; COLOUR warm grey table, the map's own palette; TYPE Inter/system sans;
-   LAYOUT slim bar, map on the left, legend panel on the right (below on phones) */
-:root{color-scheme:light dark;--bg:light-dark(#e9e6e0,#2a2926);--ink:light-dark(#1f1d1a,#eeeae3);--sub:light-dark(#5f574d,#b9b1a6);--bar:light-dark(#fbfaf7,#1d1c1a);--line:light-dark(#d8d3ca,#3b3935);--btn:light-dark(#fff,#2f2e2b);--hov:light-dark(#f1ede6,#34322e);--red:light-dark(#b42318,#ff8a80);--lw:420px;--lz:1}
+/* VOICE calm survey sheet; IDEA a topo map spread over the whole table, with small reference cards laid on it;
+   PICTURE the map, edge to edge; COLOUR warm grey bar, the map's own palette; TYPE Inter/system sans;
+   LAYOUT slim bar, map fills the rest, cards float top-right (bottom sheet on phones) */
+:root{color-scheme:light dark;--bg:light-dark(#e9e6e0,#2a2926);--ink:light-dark(#1f1d1a,#eeeae3);--sub:light-dark(#5f574d,#b9b1a6);--bar:light-dark(#fbfaf7,#1d1c1a);--line:light-dark(#d8d3ca,#3b3935);--btn:light-dark(#fff,#2f2e2b);--hov:light-dark(#f1ede6,#34322e);--red:light-dark(#b42318,#ff8a80);--lz:1}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0}
 body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.4 Inter,"Segoe UI",Helvetica,Arial,sans-serif}
-header{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 14px;background:var(--bar);border-bottom:1px solid var(--line);position:relative;z-index:5}
-h1{font-size:17px;margin:0;font-weight:700}
+header{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 10px;background:var(--bar);border-bottom:1px solid var(--line);position:relative;z-index:5}
+h1{font-size:16px;margin:0 4px 0 0;font-weight:700;white-space:nowrap}
 .sp{flex:1}
-select,button,summary{font:inherit;font-size:15px;min-height:40px;border:1px solid var(--line);border-radius:8px;background:var(--btn);color:inherit;cursor:pointer;padding:0 12px}
-button.z{font-size:18px;min-width:44px;padding:0}
-button[aria-pressed=true]{background:var(--hov);font-weight:600}
-:is(select,button,summary,input):focus-visible{outline:2px solid #3e63ad;outline-offset:2px}
-details.menu{position:relative}details.menu>summary{list-style:none;display:flex;align-items:center}details.menu>summary::-webkit-details-marker{display:none}
-.panel{position:absolute;right:0;top:46px;background:var(--bar);border:1px solid var(--line);border-radius:10px;padding:8px;min-width:250px;box-shadow:0 8px 24px #0003}
-.panel label{display:flex;gap:10px;align-items:center;padding:7px 8px;border-radius:6px;cursor:pointer}
-.panel label:hover{background:var(--hov)}.panel input{width:18px;height:18px;flex:none}
-.sw{width:22px;height:12px;border-radius:3px;flex:none}
-main{flex:1;display:flex;min-height:0}
-#view{flex:1;position:relative;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+select,button{font:inherit;font-size:15px;min-height:38px;border:1px solid var(--line);border-radius:8px;background:var(--btn);color:inherit;cursor:pointer;padding:0 12px}
+button.z{font-size:18px;min-width:42px;padding:0}
+button[aria-expanded=true]{background:var(--ink);color:var(--bar);border-color:var(--ink)}
+:is(select,button,input):focus-visible{outline:2px solid #3e63ad;outline-offset:2px}
+main{flex:1;position:relative;min-height:0}
+#view{position:absolute;inset:0;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;background:var(--bg)}
 #view.drag{cursor:grabbing}#view ::selection{background:transparent}
 #view>svg{position:absolute;inset:0;width:100%;height:100%;display:block}
-#view.split #sheet-title,#view.split #sheet-key{display:none}
-.hint{position:absolute;left:12px;bottom:10px;font-size:13px;background:var(--bar);padding:4px 10px;border-radius:6px;opacity:.85;pointer-events:none}
+#view.split :is(#sheet-title,#sheet-key,.sheet-margin){display:none}
 #msg{position:absolute;inset:0;display:grid;place-items:center;font-size:16px;pointer-events:none}#msg[hidden]{display:none}
 @keyframes ping{0%{opacity:1;stroke-width:6}100%{opacity:0;stroke-width:1}}
 .ping{fill:none;stroke:#d92d20;animation:ping 1.2s ease-out 2}
-/* legend panel */
-#grip{width:8px;flex:none;cursor:col-resize;background:var(--bar);border-left:1px solid var(--line);touch-action:none}
-#grip:hover{background:var(--hov)}
-#leg{width:var(--lw);flex:none;display:flex;flex-direction:column;background:var(--bar);min-height:0}
-#leg[hidden],#grip[hidden]{display:none}
-.lh{display:flex;align-items:center;gap:6px;padding:8px 12px;border-bottom:1px solid var(--line)}
-.lh b{font-size:15px;flex:1}
-.lh button{min-height:34px;min-width:40px;padding:0 8px;font-size:14px}
-#lb{flex:1;overflow:auto;padding:14px 18px 24px;font-size:calc(16px*var(--lz));line-height:1.4;user-select:text}
-#lb h2{font-size:1.5em;margin:0 0 .4em;line-height:1.15}
-#lb h3{font-size:.8em;letter-spacing:.08em;text-transform:uppercase;color:var(--sub);margin:1.4em 0 .5em;padding-bottom:.25em;border-bottom:1px solid var(--line)}
-#lb h4{font-size:.85em;margin:.9em 0 .3em;color:var(--sub);font-weight:600}
-dl.info{display:grid;grid-template-columns:auto 1fr;gap:.2em 1em;margin:0}dl.info dt{color:var(--sub)}dl.info dd{margin:0;font-weight:600}
-.scale{display:flex;align-items:flex-end;gap:.6em;margin:.2em 0 .5em}
-.bar{height:.5em;border:1.5px solid var(--ink);background:repeating-linear-gradient(90deg,var(--ink) 0 20%,transparent 20% 40%)}
-.note{color:var(--sub);font-size:.85em;margin:.3em 0}
-.keys{display:grid;grid-template-columns:repeat(auto-fill,minmax(13em,1fr));gap:.35em 1em}
-.k{display:flex;align-items:center;gap:.6em}.k svg{width:2.6em;height:1.7em;flex:none;overflow:visible}
-.filter{width:100%;font:inherit;font-size:.95em;padding:.45em .7em;border:1px solid var(--line);border-radius:8px;background:var(--btn);color:inherit;margin-bottom:.4em}
-ul.mobs{list-style:none;margin:0;padding:0}
-ul.mobs ul{list-style:none;margin:0 0 .2em;padding:0 0 0 1.4em}
-.row{display:flex;align-items:baseline;gap:.5em;width:100%;text-align:left;border:0;background:none;font:inherit;font-size:1em;color:inherit;padding:.28em .4em;border-radius:6px;cursor:pointer;min-height:0}
+/* floating cards */
+.card{position:absolute;top:10px;right:10px;width:300px;max-height:calc(100% - 20px);display:flex;flex-direction:column;background:var(--bar);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px #0004;z-index:4}
+.card[hidden]{display:none}
+.ch{display:flex;align-items:center;gap:4px;padding:6px 6px 6px 14px;border-bottom:1px solid var(--line)}
+.ch b{flex:1;font-size:15px}
+.ch button{min-height:32px;min-width:34px;padding:0 6px;font-size:13px;border-color:transparent;background:none}
+.ch button:hover{background:var(--hov)}
+.cb{overflow:auto;padding:10px 14px 14px;font-size:calc(15px*var(--lz));line-height:1.35}
+#layb{padding:6px}
+#layb label{display:flex;gap:9px;align-items:center;padding:5px 8px;border-radius:6px;cursor:pointer;font-size:calc(14.5px*var(--lz))}
+#layb label:hover{background:var(--hov)}#layb input{width:17px;height:17px;flex:none;margin:0}
+.sw{width:18px;height:10px;border-radius:3px;flex:none}
+.cb h2{font-size:1.25em;margin:0 0 .3em;line-height:1.15}
+.cb h3{font-size:.72em;letter-spacing:.08em;text-transform:uppercase;color:var(--sub);margin:1em 0 .4em}
+dl.info{display:grid;grid-template-columns:auto 1fr;gap:.1em .8em;margin:0;font-size:.95em}dl.info dt{color:var(--sub)}dl.info dd{margin:0;font-weight:600}
+.bands{display:flex;flex-wrap:wrap;gap:.35em .9em}
+.bd{display:flex;align-items:center;gap:.4em;font-size:.92em;white-space:nowrap}.bd i{width:1.1em;height:1.1em;border-radius:3px;flex:none}
+.scale{display:flex;align-items:flex-end;gap:.5em}
+.bar{height:.45em;border:1.5px solid var(--ink);background:repeating-linear-gradient(90deg,var(--ink) 0 20%,transparent 20% 40%)}
+.note{color:var(--sub);font-size:.82em;margin:.3em 0}
+.k{display:flex;align-items:center;gap:.55em;padding:.12em 0;font-size:.95em}.k svg{width:2.1em;height:1.4em;flex:none;overflow:visible}
+.filter{width:100%;font:inherit;font-size:.95em;padding:.4em .6em;border:1px solid var(--line);border-radius:8px;background:var(--btn);color:inherit;margin-bottom:.5em}
+ul.ml{list-style:none;margin:0;padding:0}ul.ml ul{list-style:none;margin:0;padding:0 0 0 1.15em}
+.grp{font-weight:700;padding:.35em .35em .1em;font-size:.98em}
+.row{display:flex;align-items:center;gap:.45em;width:100%;text-align:left;border:0;background:none;font:inherit;font-size:.95em;color:inherit;padding:.2em .35em;border-radius:6px;cursor:pointer;min-height:0}
 .row:hover{background:var(--hov)}
-.row .ic{flex:none;width:.9em;text-align:center}
-.row .nm{font-weight:600}.row.sub .nm{font-weight:500}
-.row .lv{color:var(--sub);white-space:nowrap}
-.row .ct{margin-left:auto;font-size:.8em;color:var(--sub);white-space:nowrap}
-.row.bad .nm{color:var(--red)}
-.tri{color:#c0392b}.dia{color:#7d3c98}.bad .dia{color:var(--red)}
+.row .ic{flex:none;width:1em;text-align:center;font-size:.95em;line-height:1}
+.row .nm{flex:1}.row.top .nm{font-weight:700}.row.camp .nm{color:var(--sub)}
+.row.bad .nm{color:var(--red);font-weight:600}
+.lone{margin-top:.6em}
 .empty{color:var(--sub);font-style:italic}
-.credit{color:var(--sub);font-size:.8em;margin-top:1.6em}
-@media(max-width:820px){main{flex-direction:column}#grip{display:none}#leg{width:auto;height:44vh;border-top:1px solid var(--line)}h1{flex-basis:100%}}
+.credit{color:var(--sub);font-size:.75em;margin-top:1.2em}
+@media(max-width:700px){h1{display:none}.card{left:0;right:0;bottom:0;top:auto;width:auto;max-height:55%;border-radius:12px 12px 0 0}}
 </style></head><body>
 <header><h1>Topographic zone maps</h1>
 <select id="zone" aria-label="Zone"><option value="vale-of-zintar">Vale of Zintar</option><option value="shaded-dunes">Shaded Dunes</option></select>
 <span class="sp"></span>
-<details class="menu" id="lay"><summary>Layers ▾</summary><div class="panel" id="lays"></div></details>
-<button id="lt" aria-pressed="true" aria-controls="leg">Legend</button>
+<button data-card="lay" aria-expanded="false" aria-controls="lay">Layers</button>
+<button data-card="leg" aria-expanded="false" aria-controls="leg">Legend</button>
+<button data-card="mob" aria-expanded="false" aria-controls="mob">Mobs</button>
 <button class="z" id="zi" aria-label="Zoom in">+</button><button class="z" id="zo" aria-label="Zoom out">−</button><button id="zf">Fit</button></header>
 <main>
-<div id="view"><div id="msg">Loading map…</div><div class="hint">Drag to pan · scroll or pinch to zoom</div></div>
-<div id="grip" role="separator" aria-orientation="vertical" aria-label="Resize legend" tabindex="0"></div>
-<aside id="leg" aria-label="Legend">
- <div class="lh"><b>Legend</b><button id="lzo" aria-label="Smaller legend text">A−</button><button id="lzi" aria-label="Larger legend text">A+</button><button id="lzr" aria-label="Default legend text size">↺</button></div>
- <div id="lb"></div>
-</aside>
+<div id="view"><div id="msg">Loading map…</div></div>
+<section class="card" id="lay" hidden aria-label="Layers"><div class="ch"><b>Layers</b><button class="x" aria-label="Close">✕</button></div><div class="cb" id="layb"></div></section>
+<section class="card" id="leg" hidden aria-label="Legend"><div class="ch"><b>Legend</b><button class="lzo" aria-label="Smaller text">A−</button><button class="lzi" aria-label="Larger text">A+</button><button class="x" aria-label="Close">✕</button></div><div class="cb" id="legb"></div></section>
+<section class="card" id="mob" hidden aria-label="Mobs"><div class="ch"><b>Mobs</b><button class="lzo" aria-label="Smaller text">A−</button><button class="lzi" aria-label="Larger text">A+</button><button class="x" aria-label="Close">✕</button></div><div class="cb" id="mobb"></div></section>
 </main>
 <script>{
-const LAYERS=[['areas','Mob areas (where they roam)','#c0392b55'],['paths','Patrol paths','#7d3c98'],['roads','Roads and trails','#0f766e'],
- ['camps','Mob camps','#c0392b'],['named','Named mobs','#7d3c98'],['npcs','NPCs and services','#2e5f9e'],['exits','Zone lines and portals','#d06a00'],
- ['places','Place names','#2b2620'],['contours','Contour lines','#8a6a48'],['grid','Coordinate grid','#3e63ad']];
-const $=id=>document.getElementById(id),v=$('view'),msg=$('msg'),lb=$('lb'),leg=$('leg'),grip=$('grip');
+const LAYERS=[['areas','Mob areas','#c0392b55'],['paths','Patrol paths','#7d3c98'],['roads','Roads','#0f766e'],
+ ['camps','Mob camps','#e0b10b'],['named','Named mobs','#7d3c98'],['npcs','NPCs and services','#2e5f9e'],['exits','Zone lines, portals','#d06a00'],
+ ['places','Place names','#2b2620'],['contours','Contours','#8a6a48'],['grid','Grid and numbers','#3e63ad']];
+const $=id=>document.getElementById(id),v=$('view'),msg=$('msg');
 const store=(k,val)=>{try{if(val===undefined)return JSON.parse(localStorage.getItem(k));localStorage.setItem(k,JSON.stringify(val))}catch(e){}};
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+/* cards: one open at a time, remembered */
+const cards=['lay','leg','mob'];
+const openCard=id=>{cards.forEach(c=>{const on=c===id;$(c).hidden=!on;document.querySelector(`[data-card=${c}]`).setAttribute('aria-expanded',on)});store('topo-card',id||'')};
+document.querySelectorAll('[data-card]').forEach(b=>b.onclick=()=>openCard($(b.dataset.card).hidden?b.dataset.card:''));
+document.querySelectorAll('.card .x').forEach(b=>b.onclick=()=>openCard(''));
+addEventListener('keydown',e=>{if(e.key==='Escape')openCard('')});
+openCard(store('topo-card')||'');
+/* text size for the cards */
+const LZ=[.85,.93,1,1.1,1.22,1.36,1.5];let lz=store('topo-card-zoom')??2;
+const setLz=i=>{lz=Math.max(0,Math.min(LZ.length-1,i));document.documentElement.style.setProperty('--lz',LZ[lz]);store('topo-card-zoom',lz)};setLz(lz);
+document.querySelectorAll('.lzi').forEach(b=>b.onclick=()=>setLz(lz+1));document.querySelectorAll('.lzo').forEach(b=>b.onclick=()=>setLz(lz-1));
+document.querySelectorAll('.card .cb').forEach(c=>c.addEventListener('wheel',e=>{if(e.ctrlKey){e.preventDefault();setLz(lz+(e.deltaY<0?1:-1))}},{passive:false}));
 /* layers */
 let off=store('topo-layers-off')||{};
 const css=document.createElement('style');document.head.append(css);
 const applyL=()=>{css.textContent=LAYERS.filter(l=>off[l[0]]).map(l=>`#view .L-${l[0]}{display:none}`).join('');store('topo-layers-off',off)};
-$('lays').innerHTML=LAYERS.map(([k,t,c])=>`<label><input type="checkbox" data-k="${k}" ${off[k]?'':'checked'}><span class="sw" style="background:${c}"></span>${t}</label>`).join('');
-$('lays').addEventListener('change',e=>{off[e.target.dataset.k]=!e.target.checked;applyL()});applyL();
-document.addEventListener('click',e=>{const d=$('lay');if(d.open&&!d.contains(e.target))d.open=false});
-/* legend panel: shown or not, width, and its own text size, all remembered */
-const LZ=[.8,.9,1,1.12,1.25,1.4,1.6];let lz=store('topo-legend-zoom')??2;
-const setLz=i=>{lz=Math.max(0,Math.min(LZ.length-1,i));document.documentElement.style.setProperty('--lz',LZ[lz]);store('topo-legend-zoom',lz)};setLz(lz);
-$('lzi').onclick=()=>setLz(lz+1);$('lzo').onclick=()=>setLz(lz-1);$('lzr').onclick=()=>setLz(2);
-lb.addEventListener('wheel',e=>{if(e.ctrlKey){e.preventDefault();setLz(lz+(e.deltaY<0?1:-1))}},{passive:false});
-let lw=store('topo-legend-width')||420;const setLw=w=>{lw=Math.max(280,Math.min(w,innerWidth*.6));document.documentElement.style.setProperty('--lw',lw+'px')};setLw(lw);
-const showLeg=on=>{leg.hidden=grip.hidden=!on;$('lt').setAttribute('aria-pressed',on);store('topo-legend-off',!on)};
-showLeg(!store('topo-legend-off'));$('lt').onclick=()=>showLeg(leg.hidden);
-grip.addEventListener('pointerdown',e=>{grip.setPointerCapture(e.pointerId);const mv=ev=>setLw(innerWidth-ev.clientX);
- grip.onpointermove=mv;grip.onpointerup=()=>{grip.onpointermove=null;store('topo-legend-width',lw)}});
-grip.addEventListener('keydown',e=>{if(e.key=='ArrowLeft')setLw(lw+20);else if(e.key=='ArrowRight')setLw(lw-20);else return;store('topo-legend-width',lw)});
-/* map view */
+$('layb').innerHTML=LAYERS.map(([k,t,c])=>`<label><input type="checkbox" data-k="${k}" ${off[k]?'':'checked'}><span class="sw" style="background:${c}"></span>${t}</label>`).join('');
+$('layb').addEventListener('change',e=>{off[e.target.dataset.k]=!e.target.checked;applyL()});applyL();
+/* map view: Fit fills the window; you can zoom out to the whole map, never past it, and never pan off it */
 let s=null,L=null,H={x:0,y:0,w:1,h:1},b={...H};
-const set=()=>{s&&s.setAttribute('viewBox',`${b.x} ${b.y} ${b.w} ${b.h}`);scaleBar()};
-const fit=()=>{const r=v.clientWidth/v.clientHeight;let w=H.w,h=H.h;if(w/h<r)w=h*r;else h=w/r;b={x:H.x+(H.w-w)/2,y:H.y+(H.h-h)/2,w,h};set()};
+const ar=()=>v.clientWidth/Math.max(1,v.clientHeight);
+const clamp=()=>{const r=ar();b.h=b.w/r;
+ const maxW=Math.max(H.w,H.h*r);if(b.w>maxW){b.w=maxW;b.h=b.w/r}
+ b.x=b.w>=H.w?H.x+(H.w-b.w)/2:Math.min(Math.max(b.x,H.x),H.x+H.w-b.w);
+ b.y=b.h>=H.h?H.y+(H.h-b.h)/2:Math.min(Math.max(b.y,H.y),H.y+H.h-b.h)};
+const set=()=>{clamp();s&&s.setAttribute('viewBox',`${b.x} ${b.y} ${b.w} ${b.h}`);scaleBar()};
+const fit=()=>{const r=ar();b.w=Math.min(H.w,H.h*r);b.x=H.x+(H.w-b.w)/2;b.y=H.y+(H.h-b.w/r)/2;set()};
 const pt=(cx,cy)=>{const r=v.getBoundingClientRect();return{x:b.x+(cx-r.left)/r.width*b.w,y:b.y+(cy-r.top)/r.height*b.h}};
 const zoom=(f,cx,cy)=>{const r=v.getBoundingClientRect();if(cx==null){cx=r.left+r.width/2;cy=r.top+r.height/2}
- const p=pt(cx,cy),nw=Math.min(Math.max(b.w*f,120),H.w*2.5),k=nw/b.w;b={x:p.x-(p.x-b.x)*k,y:p.y-(p.y-b.y)*k,w:nw,h:b.h*k};set()};
-function scaleBar(){const el=$('sbar');if(!el||!L)return;const upx=b.w/v.clientWidth;   // sheet units per screen pixel
- const m=[25,50,100,200,250,500,1000,2000].find(m=>m*L.px_per_m/upx>=90)||2000;
+ const p=pt(cx,cy),nw=Math.max(b.w*f,120),k=nw/b.w;b={x:p.x-(p.x-b.x)*k,y:p.y-(p.y-b.y)*k,w:nw,h:b.h*k};set()};
+function scaleBar(){const el=$('sbar');if(!el||!L)return;const upx=b.w/v.clientWidth;
+ const m=[25,50,100,200,250,500,1000,2000].find(m=>m*L.px_per_m/upx>=80)||2000;
  el.style.width=(m*L.px_per_m/upx).toFixed(0)+'px';$('slab').textContent=m>=1000?m/1000+' km':m+' m'}
-function goTo(at){if(!s||!L)return;const x=L.offset[0]+at[0],y=L.offset[1]+at[1],w=Math.min(b.w,700),h=w*v.clientHeight/v.clientWidth;
- b={x:x-w/2,y:y-h/2,w,h};set();const c=document.createElementNS('http://www.w3.org/2000/svg','circle');
+function goTo(at){if(!s||!L)return;const x=L.offset[0]+at[0],y=L.offset[1]+at[1],w=Math.min(b.w,700);
+ b={x:x-w/2,y:y-w/ar()/2,w,h:w/ar()};set();const c=document.createElementNS('http://www.w3.org/2000/svg','circle');
  c.setAttribute('cx',x);c.setAttribute('cy',y);c.setAttribute('r',w/28);c.setAttribute('class','ping');s.append(c);setTimeout(()=>c.remove(),2500)}
-/* legend content */
+/* legend card */
 const TRI='▲',DIA='◆';
-function legend(){if(!L){lb.innerHTML='<p class="empty">This sheet has no legend data. Re-render it with tools/topo.py.</p>';return}
+function legend(){const lb=$('legb');if(!L){lb.innerHTML='<p class="empty">This sheet has no legend data. Re-render it with tools/topo.py.</p>';return}
  const info=L.info.length?`<dl class="info">${L.info.map(([k,val])=>`<dt>${esc(k)}</dt><dd>${esc(val)}</dd>`).join('')}</dl>`:'';
- const key=L.key.map(g=>`<h4>${esc(g.group)}</h4><div class="keys">${g.items.map(i=>`<div class="k"><svg viewBox="-17 -12 34 24" aria-hidden="true">${i.svg}</svg><span>${esc(i.label)}</span></div>`).join('')}</div>`).join('');
- const nrow=n=>`<li><button class="row sub${n.bad?' bad':''}" data-at="${n.at}"><span class="ic dia">${DIA}</span><span class="nm">${esc(n.name)}</span>${n.lv?`<span class="lv">${esc(n.lv)}</span>`:''}</button></li>`;
- const mobs=L.mobs.map((c,i)=>`<li data-q="${esc((c.name+' '+c.named.map(n=>n.name).join(' ')).toLowerCase())}"><button class="row" data-camp="${i}"><span class="ic tri">${TRI}</span><span class="nm">${esc(c.name)}</span>${c.lv?`<span class="lv">${esc(c.lv)}</span>`:''}${c.at.length>1?`<span class="ct">${c.at.length} camps</span>`:''}</button>${c.named.length?`<ul>${c.named.map(nrow).join('')}</ul>`:''}</li>`).join('');
- const loose=L.loose.map(n=>nrow(n).replace('<li>',`<li data-q="${esc(n.name.toLowerCase())}">`)).join('');
- lb.innerHTML=`<h2>${esc(L.title)}</h2>${info}
- <h3>Scale</h3><div class="scale"><div class="bar" id="sbar"></div><span id="slab"></span></div><p class="note">${esc(L.notes)}</p>
- <h3>Map key</h3>${key}
- <h3>Mobs and levels</h3><input class="filter" id="mf" type="search" placeholder="Find a mob…" aria-label="Find a mob">
- <p class="note">Click a name to find it on the map.</p>
- <ul class="mobs" id="ml">${mobs}${loose?`<li class="lone"><h4>Other named mobs</h4><ul class="mobs">${loose}</ul></li>`:''}</ul><p class="empty" id="mnone" hidden>No mob by that name.</p>
- <p class="credit">${esc(L.credit)}</p>`;
- scaleBar()}
-const cyc={};
-lb.addEventListener('click',e=>{const r=e.target.closest('.row');if(!r)return;
- if(r.dataset.camp!=null){const c=L.mobs[r.dataset.camp],i=(cyc[r.dataset.camp]??-1)+1;cyc[r.dataset.camp]=i%c.at.length;goTo(c.at[cyc[r.dataset.camp]]);
-  if(c.at.length>1)r.querySelector('.ct').textContent=`camp ${cyc[r.dataset.camp]+1} of ${c.at.length}`}
- else goTo(r.dataset.at.split(',').map(Number))});
-lb.addEventListener('input',e=>{if(e.target.id!='mf')return;const q=e.target.value.trim().toLowerCase();let n=0;
- lb.querySelectorAll('#ml li[data-q]').forEach(li=>{const ok=!q||li.dataset.q.includes(q);li.hidden=!ok;n+=ok});
- const lone=lb.querySelector('.lone');if(lone)lone.hidden=![...lone.querySelectorAll('li[data-q]')].some(li=>!li.hidden);$('mnone').hidden=n>0});
+ const bands=(L.bands||[]).length?`<h3>Mob levels (colour)</h3><div class="bands">${L.bands.map(x=>`<span class="bd"><i style="background:${x.col}"></i>${esc(x.label)}</span>`).join('')}</div>`:'';
+ const key=L.key.map(g=>`<h3>${esc(g.group)}</h3>${g.items.map(i=>`<div class="k"><svg viewBox="-17 -12 34 24" aria-hidden="true">${i.svg}</svg><span>${esc(i.label)}</span></div>`).join('')}`).join('');
+ lb.innerHTML=`<h2>${esc(L.title)}</h2>${info}${bands}
+ <h3>Scale</h3><div class="scale"><div class="bar" id="sbar"></div><span id="slab"></span></div>${key}
+ <p class="note">${esc(L.notes)}</p><p class="credit">${esc(L.credit)}</p>`;scaleBar()}
+/* mobs card: a name, then each of its camps (colour = level, labelled by the nearest place), named mobs under their camp */
+const lvTip=e=>e.lv?` title="${esc(e.lv)}"`:'';
+const named=n=>`<li data-q="${esc(n.name.toLowerCase())}"><button class="row${n.bad?' bad':''}" data-at="${n.at}"${lvTip(n)}><span class="ic" style="color:${n.col}">${DIA}</span><span class="nm">${esc(n.name)}</span></button></li>`;
+function mobs(){const mb=$('mobb');if(!L){mb.innerHTML='';return}
+ const groups=L.mobs.map(g=>{const q=esc((g.name+' '+g.camps.flatMap(c=>c.named.map(n=>n.name)).join(' ')).toLowerCase());
+  if(g.camps.length==1){const c=g.camps[0];
+   return `<li data-q="${q}"><button class="row top" data-at="${c.at}"${lvTip(c)}><span class="ic" style="color:${c.col}">${TRI}</span><span class="nm">${esc(g.name)}</span></button>${c.named.length?`<ul>${c.named.map(named).join('')}</ul>`:''}</li>`}
+  const seen={};
+  return `<li data-q="${q}"><div class="grp">${esc(g.name)}</div><ul>${g.camps.map((c,i)=>{const nm=c.near?'near '+c.near:'camp '+(i+1);seen[nm]=(seen[nm]||0)+1;
+   return `<li><button class="row camp" data-at="${c.at}"${lvTip(c)}><span class="ic" style="color:${c.col}">${TRI}</span><span class="nm">${esc(nm)}${seen[nm]>1?' ('+seen[nm]+')':''}</span></button>${c.named.length?`<ul>${c.named.map(named).join('')}</ul>`:''}</li>`}).join('')}</ul></li>`}).join('');
+ const loose=L.loose.map(named).join('');
+ mb.innerHTML=`<input class="filter" id="mf" type="search" placeholder="Find a mob…" aria-label="Find a mob">
+ <ul class="ml" id="ml">${groups}</ul>${loose?`<div class="lone"><h3>Named mobs</h3><ul class="ml" id="ml2">${loose}</ul></div>`:''}
+ <p class="empty" id="mnone" hidden>No mob by that name.</p><p class="note">Colour shows level (see Legend); hover for the exact range. Click to find it on the map.</p>`}
+$('mobb').addEventListener('click',e=>{const r=e.target.closest('.row');if(r)goTo(r.dataset.at.split(',').map(Number))});
+$('mobb').addEventListener('input',e=>{if(e.target.id!='mf')return;const q=e.target.value.trim().toLowerCase();let n=0;
+ $('mobb').querySelectorAll('#ml>li,#ml2>li').forEach(li=>{const ok=!q||li.dataset.q.includes(q);li.hidden=!ok;n+=ok});
+ const lone=$('mobb').querySelector('.lone');if(lone)lone.hidden=![...lone.querySelectorAll('li')].some(li=>!li.hidden);$('mnone').hidden=n>0});
 /* loading */
 async function load(z){store('topo-zone',z);msg.hidden=false;msg.textContent='Loading map…';
  try{const t=window.TOPO_EMBED?TOPO_EMBED.svg[z]:await (await fetch(z+'.svg')).text();s?.remove();v.insertAdjacentHTML('afterbegin',t);s=v.querySelector('svg');
@@ -148,7 +150,7 @@ async function load(z){store('topo-zone',z);msg.hidden=false;msg.textContent='Lo
   const mv=s.getAttribute('data-map-view'),vb=(L&&mv?mv:s.getAttribute('viewBox')).split(/\s+/).map(Number);
   v.classList.toggle('split',!!(L&&mv));H={x:vb[0],y:vb[1],w:vb[2],h:vb[3]};
   s.removeAttribute('width');s.removeAttribute('height');s.setAttribute('preserveAspectRatio','xMidYMid meet');
-  document.title=(L?L.title+' · ':'')+'Topographic zone maps';legend();fit();msg.hidden=true;
+  document.title=(L?L.title+' · ':'')+'Topographic zone maps';legend();mobs();fit();msg.hidden=true;
  }catch(e){msg.textContent='The map could not be loaded.'}}
 const sel=$('zone');
 sel.onchange=()=>{location.hash=sel.value;load(sel.value)};
@@ -169,5 +171,5 @@ v.addEventListener('pointerup',up);v.addEventListener('pointercancel',up);
 v.addEventListener('dblclick',e=>zoom(e.shiftKey?1.6:0.6,e.clientX,e.clientY));
 $('zi').onclick=()=>zoom(0.7);$('zo').onclick=()=>zoom(1.43);$('zf').onclick=fit;
 addEventListener('keydown',e=>{if(/SELECT|INPUT/.test(e.target.tagName))return;if(e.key=='+'||e.key=='=')zoom(0.7);else if(e.key=='-')zoom(1.43);else if(e.key=='0')fit()});
-let vw=0;new ResizeObserver(()=>{if(!s){vw=v.clientWidth;return}if(!vw)fit();else{const k=v.clientWidth/vw;b.w*=k;b.h=b.w*v.clientHeight/v.clientWidth;set()}vw=v.clientWidth}).observe(v);
+let vw=0;new ResizeObserver(()=>{if(!s){vw=v.clientWidth;return}if(!vw)fit();else{b.w*=v.clientWidth/vw;set()}vw=v.clientWidth}).observe(v);
 }</script></body></html>

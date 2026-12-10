@@ -185,9 +185,10 @@ It is a trial for now and only covers single-floor outdoor zones. It isn't part 
     .venv/bin/python tools/topng.py out trial/vale-of-zintar.topo.svg
 
 The sheet lands in `out/trial/`. Each run also writes a ready-made viewer to `out/trial/preview/`: serve that
-folder (`python3 -m http.server`) to get pan, zoom, the layer menu, and the legend in its own panel. Or just open `out/trial/topo-maps.html`, one
-file with every sheet inside that works straight from disk. The panel has
-its own text size, a live scale bar, the grouped key, and a mob list you can filter and click to find a mob. Project
+folder (`python3 -m http.server`), or open `out/trial/topo-maps.html`, one file with every sheet inside that
+works straight from disk. The map fills the window. **Layers**, **Legend** and **Mobs** open as small cards over it.
+Mobs are coloured by level band (the Legend shows the colours), and the Mobs card lists every camp under its name;
+click one to find it on the map. Project
 notes for whoever works on this next (goals, history, sources, how it fits together) are in
 [`docs/PROJECT.md`](docs/PROJECT.md). Its labels use Inter (SIL Open Font License, `fonts/OFL-Inter.txt`).
 

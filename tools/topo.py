@@ -330,6 +330,23 @@ def lay(name, svg):
     return f'<g class="L-{name}">{svg}</g>' if svg else ''
 
 
+# ---------------------------------------------------------------- level colours
+# mobs are coloured by level band (the same on every zone), so the map needs no level text
+BANDS = [(1, 10, '#2f9e5a'), (11, 20, '#8db23a'), (21, 30, '#e0b10b'), (31, 40, '#ee8a1c'), (41, 50, '#d6452a'), (51, 999, '#8e1f5a')]
+NO_LEVEL = '#8a8178'
+
+
+def band_of(r):
+    """(index, colour, label) of the band for a level range (by its middle), or None for no level."""
+    if not r:
+        return None
+    mid = (r[0] + r[1]) / 2
+    for i, (lo, hi, col) in enumerate(BANDS):
+        if mid <= hi + .5:
+            return i, col, (f'{lo}–{hi}' if hi < 999 else f'{lo}+')
+    return len(BANDS) - 1, BANDS[-1][2], f'{BANDS[-1][0]}+'
+
+
 # ---------------------------------------------------------------- symbols
 
 def sym_triangle(x, y, col, r=11):
@@ -571,6 +588,10 @@ def render_topo(site, m, out_dir):
     def is_out(mk):
         r = R.lvrange(mk)
         return bool(cap and r and r[1] > cap)
+
+    def lcol(mk):
+        b_ = band_of(R.lvrange(mk))
+        return b_[1] if b_ else NO_LEVEL
 
     pos = {}
     for k, it, u, v in items:
@@ -843,10 +864,10 @@ def render_topo(site, m, out_dir):
 
     for c, X, Y in camps:                  # small markers for named mobs that sit inside a camp
         for it, mx, my in members[id(c)]:
-            sym.append(lay('named', sym_diamond(mx, my, C['out'] if is_out(it) else C['named'], 7, bool(it.get('approximate')))))
+            sym.append(lay('named', sym_diamond(mx, my, lcol(it), 7, bool(it.get('approximate')))))
             boxes.add((mx - 8, my - 8, mx + 8, my + 8))
     for c, X, Y in camps:
-        sym.append(lay('camps', sym_triangle(X, Y, C['camp'])))
+        sym.append(lay('camps', sym_triangle(X, Y, lcol(c))))
         boxes.add((X - 11, Y - 11, X + 11, Y + 8))
     for c, X, Y in camps:
         callouts.append(([(c['name'], 17, 'Bold', C['ink'])], X, Y, 12, 'camps'))
@@ -856,7 +877,7 @@ def render_topo(site, m, out_dir):
 
     for it, X, Y in loose:
         o = is_out(it)
-        sym.append(lay('named', sym_diamond(X, Y, C['out'] if o else C['named'], 8, bool(it.get('approximate')))))
+        sym.append(lay('named', sym_diamond(X, Y, lcol(it), 8, bool(it.get('approximate')))))
         boxes.add((X - 9, Y - 9, X + 9, Y + 9))
     for it, X, Y in loose:
         o = is_out(it)
@@ -928,31 +949,40 @@ def render_topo(site, m, out_dir):
     # the mob list for the key: every camp (with its named mobs) and lone named mob, with levels
     mob_list = []
     for c, X, Y in sorted(camps, key=lambda t: t[0]['name'].lower()):
-        mob_list.append(('camp', c['name'], lv_of(c), False))
+        mob_list.append(('camp', c['name'], lv_of(c), False, lcol(c)))
         for it, _, _ in sorted(members[id(c)], key=lambda t: t[0]['name'].lower()):
-            mob_list.append(('member', it['name'], lv_of(it), is_out(it)))
+            mob_list.append(('member', it['name'], lv_of(it), is_out(it), lcol(it)))
     for it, X, Y in sorted(loose, key=lambda t: t[0]['name'].lower()):
-        mob_list.append(('named', it['name'], lv_of(it), is_out(it)))
+        mob_list.append(('named', it['name'], lv_of(it), is_out(it), lcol(it)))
 
-    # the same list for the viewer's legend panel: camps of one name merged, each with every spot it is at
-    def lv_txt(lv):
-        return lv or ''
+    # the same list for the viewer's Mobs panel: one group per name, one entry per camp (colour = level band,
+    # labelled by the nearest place), named mobs under their camp; loose named mobs on their own
+    place_at = [(p_['name'], pos[id(p_)]) for p_ in places if id(p_) in pos]
+    def near_of(X, Y):
+        best = min(place_at, key=lambda t: math.hypot(t[1][0] - X, t[1][1] - Y), default=None)
+        return best[0] if best and math.hypot(best[1][0] - X, best[1][1] - Y) < 700 else ''
+    def ent(mk, X, Y):
+        r_ = R.lvrange(mk)
+        b_ = band_of(r_)
+        return {'lv': lv_of(mk), 'band': b_[0] if b_ else -1, 'col': lcol(mk), 'at': [round(X, 1), round(Y, 1)]}
     leg_mobs, by_name = [], {}
     for c, X, Y in sorted(camps, key=lambda t: t[0]['name'].lower()):
         key_ = c['name'].strip().lower()
         if key_ not in by_name:
-            by_name[key_] = {'name': c['name'], 'lv': [], 'at': [], 'named': []}
+            by_name[key_] = {'name': c['name'], 'camps': []}
             leg_mobs.append(by_name[key_])
-        e_ = by_name[key_]
-        e_['at'].append([round(X, 1), round(Y, 1)])
-        if lv_of(c) and lv_of(c) not in e_['lv']:
-            e_['lv'].append(lv_of(c))
-        for it, x_, y_ in sorted(members[id(c)], key=lambda t: t[0]['name'].lower()):
-            e_['named'].append({'name': it['name'], 'lv': lv_txt(lv_of(it)), 'bad': bool(is_out(it)), 'at': [round(x_, 1), round(y_, 1)]})
-    leg_loose = [{'name': it['name'], 'lv': lv_txt(lv_of(it)), 'bad': bool(is_out(it)), 'at': [round(X, 1), round(Y, 1)]}
-                 for it, X, Y in sorted(loose, key=lambda t: t[0]['name'].lower())]
-    for e_ in leg_mobs:
-        e_['lv'] = ', '.join(e_['lv'])
+        e_ = ent(c, X, Y)
+        e_['near'] = near_of(X, Y)
+        e_['named'] = [dict(ent(it, x_, y_), name=it['name'], bad=bool(is_out(it)))
+                       for it, x_, y_ in sorted(members[id(c)], key=lambda t: t[0]['name'].lower())]
+        by_name[key_]['camps'].append(e_)
+    for g_ in leg_mobs:
+        g_['camps'].sort(key=lambda e_: (e_['band'], e_['lv']))
+    leg_loose = [dict(ent(it, X, Y), name=it['name'], bad=bool(is_out(it))) for it, X, Y in sorted(loose, key=lambda t: t[0]['name'].lower())]
+    used_bands = sorted({e_['band'] for g_ in leg_mobs for e_ in g_['camps']} | {e_['band'] for g_ in leg_mobs for c_ in g_['camps'] for e_ in c_['named']}
+                        | {e_['band'] for e_ in leg_loose})
+    leg_bands = [{'label': (f'{BANDS[i][0]}–{BANDS[i][1]}' if BANDS[i][1] < 999 else f'{BANDS[i][0]}+') if i >= 0 else 'level unknown',
+                  'col': BANDS[i][2] if i >= 0 else NO_LEVEL} for i in sorted(used_bands, key=lambda i: (i < 0, i))]
 
     # elevation labels along index contours, kept clear of everything else
     clab = []
@@ -987,25 +1017,27 @@ def render_topo(site, m, out_dir):
             p1 = S(*pl.fwd(val, ohi) if axis == 'x' else pl.fwd(ohi, val))
             grid_lines.append(f'M{p0[0]:.1f},{p0[1]:.1f}L{p1[0]:.1f},{p1[1]:.1f}')
             t = f'{val:g}'
-            if abs(p1[1] - p0[1]) < abs(p1[0] - p0[0]):          # runs across: label left and right
+            ga = f'{tattr(24, "SemiBold")} class="halo" fill="{C["gridtxt"]}"'   # numbers sit just inside the map's edge
+            if abs(p1[1] - p0[1]) < abs(p1[0] - p0[0]):          # runs across: label at the left and right edges
                 y = (p0[1] + p1[1]) / 2
-                if 8 < y < H - 8:
-                    grid_txt.append(f'<text x="-8" y="{y + 4:.0f}" {tattr(16, "Regular")} text-anchor="end" fill="{C["gridtxt"]}">{t}</text>'
-                                    f'<text x="{W + 8}" y="{y + 4:.0f}" {tattr(16, "Regular")} fill="{C["gridtxt"]}">{t}</text>')
-            else:                                                 # runs up and down: label top and bottom
+                if 40 < y < H - 40:
+                    grid_txt.append(f'<text x="10" y="{y - 7:.0f}" {ga}>{t}</text>'
+                                    f'<text x="{W - 10}" y="{y - 7:.0f}" {ga} text-anchor="end">{t}</text>')
+            else:                                                 # runs up and down: label at the top and bottom edges
                 x = (p0[0] + p1[0]) / 2
-                if 14 < x < W - 14:
-                    grid_txt.append(f'<text x="{x:.0f}" y="-10" {tattr(16, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">{t}</text>'
-                                    f'<text x="{x:.0f}" y="{H + 22}" {tattr(16, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">{t}</text>')
+                if 60 < x < W - 60:
+                    grid_txt.append(f'<text x="{x + 7:.0f}" y="30" {ga}>{t}</text>'
+                                    f'<text x="{x + 7:.0f}" y="{H - 12}" {ga}>{t}</text>')
 
     # ---- key along the bottom
-    key_items = [('tri', C['camp'], 'Mob camp'), ('dia', C['named'], 'Named mob, at its spawn spot'),
-                 ('dia', C['out'], 'Named mob well above the zone’s level'), ('sq', C['npc'], 'NPC / vendor'),
+    key_items = [('tri', NO_LEVEL, 'Mob camp (colour shows level)'), ('dia', NO_LEVEL, 'Named mob, at its spawn spot (colour shows level)'),
+                 ('redname', C['out'], 'Name in red: well above the zone’s level'), ('sq', C['npc'], 'NPC / vendor'),
                  ('sq', C['service'], 'Service (fishing, respawn point...)'), ('exit', C['exit'], 'Zone line'), ('road', C['road'], 'Road or trail (traced from the MnM Atlas map art)'), ('road_est', C['road_est'], 'Road, estimated (gaps, and on to zone lines)'),
                  ('area', C['camp'], 'Where a kind of mob roams'), ('path', C['named'], 'Known patrol path of a named mob or NPC'),
                  ('port', R.PORTAL['wizard'][0], 'Portal or Exodus spot'),
                  ('water', C['water'], 'Water (swimmable)'), ('shallow', C['shallow'], 'Shallow water (wade)'), ('foul', C['foul'], 'Foul water (putrid, swamp)'),
                  ('rock', '', 'Cliffs and ground nobody can reach'), ('cont', '', f'Contours every {CI} m, labelled every {INDEX} m')]
+    key_items += [('band', col_, f'Level {lo}–{hi}' if hi < 999 else f'Level {lo}+') for lo, hi, col_ in BANDS]
     KEY_COLS = 3
     colw = (W + 2 * MARGIN - 80) / KEY_COLS
     rows_n = math.ceil(len(key_items) / KEY_COLS)
@@ -1035,7 +1067,9 @@ def render_topo(site, m, out_dir):
     full_w, full_h = W + 2 * MARGIN, key_top + key_h
 
     def key_sym(kind, colr, x, y):
-        return {'tri': sym_triangle(x, y, colr, 9), 'dia': sym_diamond(x, y, colr, 8), 'dot': sym_diamond(x, y, colr, 5),
+        return {'redname': f'<text x="{x}" y="{y + 5}" {tattr(14, "Bold")} text-anchor="middle" fill="{colr}">Name</text>',
+                'band': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" rx="3" fill="{colr}"/>',
+                'tri': sym_triangle(x, y, colr, 9), 'dia': sym_diamond(x, y, colr, 8), 'dot': sym_diamond(x, y, colr, 5),
                 'sq': sym_square(x, y, colr, 7), 'exit': sym_disc(x, y, colr, 10, '→', 12),
                 'port': sym_disc(x, y, colr, 9, 'W', 10, ring=True),
                 'water': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["water"]}" stroke="{C["water_line"]}"/>',
@@ -1053,7 +1087,7 @@ def render_topo(site, m, out_dir):
     # ---- assemble
     o = []
     a = o.append
-    map_view = [0, TOP + MARGIN - 52, full_w, H + 52 + 40]      # the map and its grid numbers, without title or key
+    map_view = [MARGIN, TOP + MARGIN, W, H]                    # the map alone (grid numbers sit inside its edge)
     a(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {full_w} {full_h}" width="{full_w}" height="{full_h}" font-family="{FAMILY}" '
       f'data-map-view="{" ".join(f"{v_:g}" for v_ in map_view)}">')
     a(f'<style>{fonts_css()} .halo{{paint-order:stroke;stroke:{C["halo"]};stroke-width:3.2px;stroke-linejoin:round}}</style>')
@@ -1069,7 +1103,7 @@ def render_topo(site, m, out_dir):
     groups_ = {'Mobs': ['tri', 'dia', 'dia_out', 'area', 'path'], 'People and travel': ['sq', 'sq_svc', 'exit', 'port', 'road', 'road_est'],
                'Terrain': ['water', 'shallow', 'foul', 'rock', 'cont']}
     kinds_ = ['tri', 'dia', 'dia_out', 'sq', 'sq_svc', 'exit', 'road', 'road_est', 'area', 'path', 'port', 'water', 'shallow', 'foul', 'rock', 'cont']
-    by_kind = {kinds_[i]: (kind, colr, label) for i, (kind, colr, label) in enumerate(key_items)}
+    by_kind = {k_: it_ for k_, it_ in zip(kinds_, key_items)}
     att_ = m.get('attribution') or {}
     credit_ = R.footer_credit().replace('traced from', 'from')
     if att_.get('text'):
@@ -1079,7 +1113,7 @@ def render_topo(site, m, out_dir):
     legend = {'id': m['id'], 'title': m['title'], 'info': info,
               'key': [{'group': g_, 'items': [{'svg': key_sym(by_kind[k][0], by_kind[k][1], 0, 0), 'label': by_kind[k][2]}
                                              for k in ks if k in by_kind]} for g_, ks in groups_.items()],
-              'mobs': leg_mobs, 'loose': leg_loose, 'offset': [MARGIN, TOP + MARGIN], 'px_per_m': PX_PER_M,
+              'mobs': leg_mobs, 'loose': leg_loose, 'bands': leg_bands, 'offset': [MARGIN, TOP + MARGIN], 'px_per_m': PX_PER_M,
               'notes': f'Contours every {CI} m, labelled every {INDEX} m. Elevations in metres (world y); sea level about +5 m. '
                        f'Grid every {GRID_M} m in world x (north) and z.',
               'credit': credit_ + f' Unofficial fan map, in the spirit of the classic EQ Atlas · data of {R.DRAWN or datetime.date.today().isoformat()}'}
@@ -1089,7 +1123,7 @@ def render_topo(site, m, out_dir):
       f'<path d="M0,0V9M0,0H9" stroke="{C["hatch"]}" stroke-width=".9" fill="none"/></pattern>'
       '<filter id="soft" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="4"/></filter>'
       f'<clipPath id="mapclip"><rect width="{W}" height="{H}"/></clipPath></defs>')
-    a(f'<rect width="{full_w}" height="{full_h}" fill="{C["paper"]}"/>')
+    a(f'<rect class="sheet-margin" width="{full_w}" height="{full_h}" fill="{C["paper"]}"/>')
 
     # title block
     a('<g id="sheet-title">')
@@ -1143,9 +1177,9 @@ def render_topo(site, m, out_dir):
     a(''.join(txt))
     a('</g>')
     a(f'<rect width="{W}" height="{H}" fill="none" stroke="{C["ink"]}" stroke-width="2"/>')
-    a(''.join(grid_txt))
-    a(f'<text transform="translate({-46},{H / 2:.0f}) rotate(-90)" {tattr(16, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">world x (m) · north ↑</text>')
-    a(f'<text x="{W / 2:.0f}" y="-30" {tattr(16, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">world z (m)</text>')
+    a(lay('grid', ''.join(grid_txt)))
+    a(f'<text class="sheet-margin" transform="translate({-46},{H / 2:.0f}) rotate(-90)" {tattr(16, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">world x (m) · north ↑</text>')
+    a(f'<text class="sheet-margin" x="{W / 2:.0f}" y="-30" {tattr(16, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">world z (m)</text>')
     a('</g>')
 
     # bottom: north arrow, scale bar, notes, key, credits
@@ -1173,17 +1207,17 @@ def render_topo(site, m, out_dir):
         my0 = ky + 128 + rows_n * 40 + 30
         a(f'<text x="{MARGIN}" y="{my0}" {tattr(22, "Bold")} fill="{C["ink"]}">MOBS AND LEVELS</text>')
         mcw = (W + 2 * MARGIN - 80) / MOB_COLS
-        for ci, ri, (kind, nm, lv, bad) in mob_pos:
+        for ci, ri, (kind, nm, lv, bad, lc) in mob_pos:
             mx = MARGIN + 20 + ci * mcw
             my = my0 + 40 + ri * MOB_ROW
             col = C['out'] if bad else C['ink']
             if kind == 'camp':
-                a(sym_triangle(mx, my - 6, C['camp'], 8))
+                a(sym_triangle(mx, my - 6, lc, 8))
                 a(f'<text x="{mx + 16:.0f}" y="{my:.0f}" {tattr(18, "Bold")} fill="{col}">{escape(nm)}'
                   + (f'<tspan font-weight="400" fill="{C["sub"]}">  {escape(lv)}</tspan>' if lv else '') + '</text>')
             else:
                 ind = 30 if kind == 'member' else 0
-                a(sym_diamond(mx + ind, my - 6, C['out'] if bad else C['named'], 6 if kind == 'named' else 4))
+                a(sym_diamond(mx + ind, my - 6, lc, 6 if kind == 'named' else 4))
                 a(f'<text x="{mx + ind + 14:.0f}" y="{my:.0f}" {tattr(17, "SemiBold" if kind == "named" else "Regular")} fill="{col}">'
                   f'{escape(nm)}' + (f'<tspan fill="{C["sub"]}" font-weight="400">  {escape(lv)}</tspan>' if lv else '') + '</text>')
     att = m.get('attribution') or {}
