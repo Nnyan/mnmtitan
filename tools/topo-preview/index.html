@@ -118,7 +118,7 @@ const clamp=()=>{const r=ar();b.h=b.w/r;
  b.x=b.w>=H.w?H.x+(H.w-b.w)/2:Math.min(Math.max(b.x,H.x),H.x+H.w-b.w);
  b.y=b.h>=H.h?H.y+(H.h-b.h)/2:Math.min(Math.max(b.y,H.y),H.y+H.h-b.h)};
 const set=()=>{clamp();s&&s.setAttribute('viewBox',`${b.x} ${b.y} ${b.w} ${b.h}`);
- v.classList.toggle('far',!!(L&&L.far_label)&&v.clientWidth/b.w<0.5);scaleBar()};   /* small labels unreadable: show the big names */
+ v.classList.toggle('far',!!(L&&L.far_label)&&v.clientWidth/b.w<0.9);scaleBar()};   /* small labels unreadable: show the big names */
 const fit=()=>{const r=ar();b.w=Math.min(H.w,H.h*r);b.x=H.x+(H.w-b.w)/2;b.y=H.y+(H.h-b.w/r)/2;set()};
 const pt=(cx,cy)=>{const r=v.getBoundingClientRect();return{x:b.x+(cx-r.left)/r.width*b.w,y:b.y+(cy-r.top)/r.height*b.h}};
 const zoom=(f,cx,cy)=>{const r=v.getBoundingClientRect();if(cx==null){cx=r.left+r.width/2;cy=r.top+r.height/2}

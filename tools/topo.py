@@ -1326,8 +1326,14 @@ def main():
         R.setup(out)
         want = set(args[2:])
         (out / 'topo').mkdir(parents=True, exist_ok=True)
+        import json
+        zt = {z_['id']: z_.get('type') for z_ in json.loads((out / 'zones.json').read_text(encoding='utf-8'))['zones']} \
+            if (out / 'zones.json').exists() else {}
         for m in R.rjson(site / 'data' / 'maps.json')['maps']:
             if want and m['id'] not in want:
+                continue
+            if zt.get(m['id']) == 'city':            # a city is all buildings and people: its classic map reads better
+                (out / 'topo' / f"{m['id']}.topo.svg").unlink(missing_ok=True)
                 continue
             try:
                 r = render_topo(site, m, out / 'topo')

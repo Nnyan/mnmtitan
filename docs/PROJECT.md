@@ -131,8 +131,10 @@ allow it, add it to `sources.json` as well.
 switchable layers.
 
 **Status.** It is **the live zone page** for every zone it can draw: the single-floor outdoor zones whose walk grid
-is a raster. That is 10 zones as of 2026-12-10: Evershade Weald, Faelindral, Glass Flats, Great Cavern Sea,
+is a raster, except cities. That is 9 zones as of 2026-12-10: Evershade Weald, Glass Flats, Great Cavern Sea,
 Keeper's Bight, Scarwood, Shaded Dunes, Shallow Shoals, Sungreet Strand and Vale of Zintar.
+* Cities (zone type `city` in `out/zones.json`, e.g. Faelindral) are skipped: they are all buildings and NPCs, and
+  the classic map reads better there.
 * It was tuned on Vale of Zintar (desert).
 * Cities, dungeons and multi-floor zones keep the classic hand-drawn page.
 
@@ -214,7 +216,7 @@ have no levels in the atlas data, so they are grey.
 edge, not a white box (the `.soft` class).
 
 **Zoomed-out view.**
-* When the normal labels would be too small to read (under 0.5 screen pixels per sheet unit), the viewer adds class
+* When the normal labels would be too small to read (under 0.9 screen pixels per sheet unit, so crowded small zones switch over too), the viewer adds class
   `far`. This hides the small labels (`.T-lab`, the normal grid numbers `.gn`) and shows the `.T-over` group.
 * `.T-over` holds big names for areas, zone lines and landmarks, plus big grid numbers. These are sized for the
   whole map seen at about 1000 px (`OV` in topo.py) and placed so they cover no point of interest.
@@ -385,11 +387,15 @@ This feedback came from several rounds on the Vale of Zintar topo sheet. Keep to
    * Add biomes to `BIOME` and `TINTS`/`ROCK_TINTS`.
    * Try every single-floor outdoor zone.
    * Multi-floor zones and dungeons aren't supported.
-3. **Done (2026-12-10): the topo style is the zone page for the 10 zones it can draw.** Next steps:
+3. **Done (2026-12-10): the topo style is the zone page for the 9 zones it can draw.** Next steps:
    * **Cities and multi-floor dungeons.** Bring the same viewer to them: either a topo sheet per floor (needs
      multi-level support in `render_topo`), or legend metadata added to the classic sheets.
    * **Vector-format zones.** Night Harbor, Caves of Irem and Glinting Hollow have one floor but a vector walk grid.
    * **PNG/PDF exports** of the topo sheets.
+   * **Known rough spots:**
+     * Great Cavern Sea draws some unreachable rock as straight-edged wedges.
+     * Glass Flats has a rectangular block of rock along its south-west edge, from the walk grid's bounds.
+     * Evershade Weald is crowded when zoomed in; its labels overlap there.
 
    Earlier note: **Bring the topo style into the build and site** (for example as a style switch on zone pages), once the owner
    approves the look. Reuse the viewer (cards, level colours) from `tools/topo-preview/index.html`, which reads the embedded legend

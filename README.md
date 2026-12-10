@@ -161,7 +161,7 @@ one build or update runs at a time (`.build.lock`).
 
 ### Topographic zone pages
 
-Every single-floor outdoor zone (10 so far) opens in the topographic style described below. Its classic hand-drawn
+Every single-floor outdoor zone (9 so far) opens in the topographic style described below. Its classic hand-drawn
 map, with the PNG, PDF and print downloads, is one click away under **Classic map**. Cities, dungeons and
 multi-floor zones keep the classic page for now. The build draws these sheets itself (`topo.py --site`, into
 `out/topo/`).
