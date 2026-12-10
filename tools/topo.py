@@ -41,6 +41,9 @@ C = dict(paper='#ffffff', land='#f0dcae', ink='#24201b', label='#2b2620', sub='#
 BIOME = {'vale-of-zintar': 'desert', 'glass-flats': 'desert', 'shaded-dunes': 'desert'}
 TINTS = {'desert': [(0, (247, 237, 211)), (.35, (241, 221, 174)), (.68, (229, 196, 139)), (1, (205, 157, 100))],
          'temperate': [(0, (230, 240, 211)), (.4, (209, 228, 180)), (.72, (226, 214, 166)), (1, (204, 176, 130))]}
+# unreachable ground (mesa tops, cliffs, closed-off rock): coloured like the zone's own stone, with its hatch
+ROCK_COL = {'desert': ('#d2a48e', '#ad7d67'), 'temperate': ('#c6c4b5', '#9c998a')}
+LS = 1.35              # label scale on the map: names, camps, NPCs and grid numbers
 WEIGHT = {'Regular': ('400', 'normal'), 'SemiBold': ('600', 'normal'), 'Bold': ('700', 'normal'), 'Italic': ('400', 'italic')}
 
 _F = {}
@@ -189,6 +192,7 @@ def block_size(lines):
 
 def place_block(boxes, lines, X, Y, r, prefer=('right', 'left', 'below', 'above')):
     """Put a label block beside a symbol of radius r at (X, Y) without covering other labels. Returns svg."""
+    lines = [(t, round(sz * LS), w, c) for t, sz, w, c in lines]
     bw, bh = block_size(lines)
     first = lines[0][1]
     spots = {'right': (X + r + 6, Y - first * 0.66, 'start'), 'left': (X - r - 6, Y - first * 0.66, 'end'),
@@ -255,6 +259,7 @@ ARROW = {'north': '↑', 'south': '↓', 'east': '→', 'west': '←', 'up': '�
 # ---------------------------------------------------------------- the sheet
 
 def render_topo(site, m, out_dir):
+    C['rock'], C['hatch'] = ROCK_COL[BIOME.get(m['id'], 'temperate')]
     z = R.Zone(site, m)
     g = z.g
     if g is None or len(z.levels) != 1 or g['meta'].get('format') != 'raster':
@@ -507,7 +512,7 @@ def render_topo(site, m, out_dir):
         nm = p['name']
         italic = '(' in nm
         big = p.get('priority', 0) >= 70
-        for size in ((21, 18) if big else (17, 15)):
+        for size in ((28, 24) if big else (23, 20)):
             w = 'Italic' if italic else 'Bold'
             bw = tw(nm, size, w)
             ok = None
@@ -560,13 +565,13 @@ def render_topo(site, m, out_dir):
             if abs(p1[1] - p0[1]) < abs(p1[0] - p0[0]):          # runs across: label left and right
                 y = (p0[1] + p1[1]) / 2
                 if 8 < y < H - 8:
-                    grid_txt.append(f'<text x="-8" y="{y + 4:.0f}" {tattr(12, "Regular")} text-anchor="end" fill="{C["gridtxt"]}">{t}</text>'
-                                    f'<text x="{W + 8}" y="{y + 4:.0f}" {tattr(12, "Regular")} fill="{C["gridtxt"]}">{t}</text>')
+                    grid_txt.append(f'<text x="-8" y="{y + 4:.0f}" {tattr(16, "Regular")} text-anchor="end" fill="{C["gridtxt"]}">{t}</text>'
+                                    f'<text x="{W + 8}" y="{y + 4:.0f}" {tattr(16, "Regular")} fill="{C["gridtxt"]}">{t}</text>')
             else:                                                 # runs up and down: label top and bottom
                 x = (p0[0] + p1[0]) / 2
                 if 14 < x < W - 14:
-                    grid_txt.append(f'<text x="{x:.0f}" y="-10" {tattr(12, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">{t}</text>'
-                                    f'<text x="{x:.0f}" y="{H + 22}" {tattr(12, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">{t}</text>')
+                    grid_txt.append(f'<text x="{x:.0f}" y="-10" {tattr(16, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">{t}</text>'
+                                    f'<text x="{x:.0f}" y="{H + 22}" {tattr(16, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">{t}</text>')
 
     # ---- key along the bottom
     key_items = [('tri', C['camp'], 'Mob camp, with the named mobs found there'), ('dia', C['named'], 'Named mob'),
@@ -580,7 +585,7 @@ def render_topo(site, m, out_dir):
     colw = (W + 2 * MARGIN - 80) / KEY_COLS
     rows_n = math.ceil(len(key_items) / KEY_COLS)
     key_top = TOP + H + 2 * MARGIN + 10
-    key_h = 70 + rows_n * 28 + 90
+    key_h = 80 + rows_n * 40 + 100
     full_w, full_h = W + 2 * MARGIN, key_top + key_h
 
     def key_sym(kind, colr, x, y):
@@ -603,7 +608,7 @@ def render_topo(site, m, out_dir):
       f'<path d="M0,0V9M0,0H9" stroke="{C["hatch"]}" stroke-width=".9" fill="none"/></pattern>'
       '<filter id="soft" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="4"/></filter>'
       f'<clipPath id="mapclip"><rect width="{W}" height="{H}"/></clipPath></defs>')
-    a(f'<rect width="100%" height="100%" fill="{C["paper"]}"/>')
+    a(f'<rect width="{full_w}" height="{full_h}" fill="{C["paper"]}"/>')
 
     # title block
     title = m['title'].upper()
@@ -648,8 +653,8 @@ def render_topo(site, m, out_dir):
     a('</g>')
     a(f'<rect width="{W}" height="{H}" fill="none" stroke="{C["ink"]}" stroke-width="2"/>')
     a(''.join(grid_txt))
-    a(f'<text transform="translate({-46},{H / 2:.0f}) rotate(-90)" {tattr(12, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">world x (m) · north ↑</text>')
-    a(f'<text x="{W / 2:.0f}" y="-30" {tattr(12, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">world z (m)</text>')
+    a(f'<text transform="translate({-46},{H / 2:.0f}) rotate(-90)" {tattr(16, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">world x (m) · north ↑</text>')
+    a(f'<text x="{W / 2:.0f}" y="-30" {tattr(16, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">world z (m)</text>')
     a('</g>')
 
     # bottom: north arrow, scale bar, notes, key, credits
@@ -659,25 +664,25 @@ def render_topo(site, m, out_dir):
     sb_m = 500
     sb_w = sb_m * PX_PER_M
     sx = full_w / 2 - sb_w / 2
-    a(f'<text x="{full_w / 2:.0f}" y="{ky + 14}" {tattr(13, "Bold")} text-anchor="middle" fill="{C["ink"]}">SCALE</text>')
+    a(f'<text x="{full_w / 2:.0f}" y="{ky + 14}" {tattr(18, "Bold")} text-anchor="middle" fill="{C["ink"]}">SCALE</text>')
     for k in range(5):
         a(f'<rect x="{sx + k * sb_w / 5:.1f}" y="{ky + 22}" width="{sb_w / 5:.1f}" height="7" fill="{C["ink"] if k % 2 == 0 else "#fff"}" stroke="{C["ink"]}"/>')
-        a(f'<text x="{sx + k * sb_w / 5:.1f}" y="{ky + 44}" {tattr(11, "Regular")} text-anchor="middle" fill="{C["ink"]}">{k * sb_m // 5}</text>')
-    a(f'<text x="{sx + sb_w:.1f}" y="{ky + 44}" {tattr(11, "Regular")} text-anchor="middle" fill="{C["ink"]}">{sb_m} m</text>')
-    a(f'<text x="{full_w / 2:.0f}" y="{ky + 64}" {tattr(12, "Regular")} text-anchor="middle" fill="{C["sub"]}">'
+        a(f'<text x="{sx + k * sb_w / 5:.1f}" y="{ky + 48}" {tattr(15, "Regular")} text-anchor="middle" fill="{C["ink"]}">{k * sb_m // 5}</text>')
+    a(f'<text x="{sx + sb_w:.1f}" y="{ky + 48}" {tattr(15, "Regular")} text-anchor="middle" fill="{C["ink"]}">{sb_m} m</text>')
+    a(f'<text x="{full_w / 2:.0f}" y="{ky + 74}" {tattr(17, "Regular")} text-anchor="middle" fill="{C["sub"]}">'
       f'Contour interval {CI} m · index contours every {INDEX} m · elevations in metres (world y) · sea level about +5 m</text>')
-    a(f'<text x="{MARGIN}" y="{ky + 96}" {tattr(15, "Bold")} fill="{C["ink"]}">MAP KEY</text>')
+    a(f'<text x="{MARGIN}" y="{ky + 110}" {tattr(22, "Bold")} fill="{C["ink"]}">MAP KEY</text>')
     for k, (kind, colr, label) in enumerate(key_items):
         cx_ = MARGIN + 20 + (k % KEY_COLS) * colw
-        cy_ = ky + 120 + (k // KEY_COLS) * 28
-        a(key_sym(kind, colr, cx_, cy_))
-        a(f'<text x="{cx_ + 24:.0f}" y="{cy_ + 5:.0f}" {tattr(13, "Regular")} fill="{C["ink"]}">{escape(label)}</text>')
+        cy_ = ky + 128 + (k // KEY_COLS) * 40
+        a(f'<g transform="translate({cx_:.0f},{cy_:.0f}) scale(1.3)">{key_sym(kind, colr, 0, 0)}</g>')
+        a(f'<text x="{cx_ + 30:.0f}" y="{cy_ + 5:.0f}" {tattr(20, "Regular")} fill="{C["ink"]}">{escape(label)}</text>')
     att = m.get('attribution') or {}
     credit = R.footer_credit().replace('traced from', 'from')
     if att.get('text'):
         credit += f" {att['text'].rstrip('.')}."
     stamp = R.DRAWN or datetime.date.today().isoformat()
-    a(f'<text x="{MARGIN}" y="{full_h - 22}" {tattr(12, "Regular")} fill="{C["sub"]}">{escape(credit)} '
+    a(f'<text x="{MARGIN}" y="{full_h - 26}" {tattr(16, "Regular")} fill="{C["sub"]}">{escape(credit)} '
       f'Unofficial fan map, in the spirit of the classic EQ Atlas · data of {stamp}</text>')
     a('</svg>')
 
