@@ -163,9 +163,17 @@ one build or update runs at a time (`.build.lock`).
 
 `tools/topo.py` draws a second style of sheet: a true top-down plan in game metres with contour lines (every 5 m,
 labelled every 25 m), hill shading, a real coastline with shallow water, and labels that sit on the map with no
-boxes. Each camp lists the named mobs found there. The MnM Atlas draws its terrain at a slant, lifting each point
-up the page by its height, so this style drops that slant and moves every marker to match. Heights only exist for
-ground a player can reach, so cliffs and mountains are cross-hatched without contours.
+boxes. Named mobs are named at their spawn spot and camps sit off to the side on a thin leader line; levels are
+in the key's "Mobs and levels" list. The MnM Atlas draws its terrain at a slant, lifting each point up the page by
+its height, so this style drops that slant and moves every marker to match. Heights only exist for ground a
+player can reach, so cliffs and mountains are a flat stone colour without contours.
+
+Everything on the sheet sits in a layer (`L-areas`, `L-paths`, `L-roads`, `L-camps`, `L-named`, `L-npcs`,
+`L-exits`, `L-places`, `L-contours`, `L-grid`) a viewer can hide. Mob areas and patrol paths come from the shapes
+drawn on MnM Atlas markers. Roads are traced from the atlas map art by `tools/roads.py` (tuned on desert art for
+now; the result is cached in `out/cache/`). A zone can also have hand-drawn additions in
+`extras/<zone>.topo.json`: mob areas built from written descriptions (the walkable ground near named places) and
+cliffs where other sources disagree with the walk data, each with its source and a credit that goes on the sheet.
 
 It is a trial for now and only covers single-floor outdoor zones. It isn't part of the build or the site yet:
 

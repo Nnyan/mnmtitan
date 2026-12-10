@@ -15,11 +15,12 @@ from html import escape
 import numpy as np
 from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
-from skimage import graph as skgraph, measure, morphology
+from skimage import draw as skdraw, graph as skgraph, measure, morphology
 from shapely.geometry import LineString
 from PIL import Image, ImageFont
 
 import ground
+import roads as RD
 import render as R
 from fsutil import write_atomic
 from zones_meta import portal_kind
@@ -36,7 +37,7 @@ C = dict(paper='#ffffff', land='#f0dcae', ink='#24201b', label='#2b2620', sub='#
          contour='#8a6a48', index='#7a5634', cliff='#8b5a30', rock='#ebe7e1', hatch='#c3b9ab',
          water='#8ec2e4', shallow='#bfe0f2', water_line='#4a86b8', grid='#3e63ad', gridtxt='#2c4c8c',
          camp='#c0392b', named='#7d3c98', npc='#2e5f9e', service='#2e7d4f', exit='#d06a00', out='#b03a2e',
-         travel='#24201b', halo='#fbfaf7', foul='#93cf9b', trail='#a0522d')
+         travel='#24201b', halo='#fbfaf7', foul='#93cf9b', road='#6b4a2b')
 # ground colours by height (low to high), per kind of land; a zone not listed uses 'temperate'
 BIOME = {'vale-of-zintar': 'desert', 'glass-flats': 'desert', 'shaded-dunes': 'desert'}
 TINTS = {'desert': [(0, (247, 237, 211)), (.35, (241, 221, 174)), (.68, (229, 196, 139)), (1, (205, 157, 100))],
@@ -297,6 +298,18 @@ ARROW = {'north': '↑', 'south': '↓', 'east': '→', 'west': '←', 'up': '�
 
 # ---------------------------------------------------------------- the sheet
 
+EXTRAS = Path(__file__).resolve().parent.parent / 'extras'
+
+
+def topo_extras(zone_id):
+    """Hand-drawn additions for a zone (extras/<zone>.topo.json): mob areas, cliffs. Empty if none."""
+    f = EXTRAS / f'{zone_id}.topo.json'
+    if not f.exists():
+        return {}
+    import json
+    return json.loads(f.read_text(encoding='utf-8'))
+
+
 def render_topo(site, m, out_dir):
     C['rock'], C['hatch'] = ROCK_COL[BIOME.get(m['id'], 'temperate')]
     z = R.Zone(site, m)
@@ -349,6 +362,37 @@ def render_topo(site, m, out_dir):
     cls = ndi.map_coordinates(cls_g, [gr, gc], order=0, mode='nearest')
     hs = ndi.map_coordinates(Hf, [gr, gc], order=1, mode='nearest').astype(np.float32)
     del gr, gc
+    ex = topo_extras(m['id'])
+    for cf in ex.get('cliffs', []):          # hand-drawn cliffs (see extras/), where other sources disagree with the walk data
+        # the outline's edges get a natural wobble (a hand-drawn line across open ground looks false when straight)
+        rng = np.random.default_rng(sum(map(ord, cf.get('name', ''))))
+        wpts = []
+        ring = cf['world'] + cf['world'][:1]
+        for (xa, za), (xb, zb) in zip(ring, ring[1:]):
+            n_ = max(1, int(math.hypot(xb - xa, zb - za) / 12))
+            nxp, nzp = -(zb - za), xb - xa
+            ln = math.hypot(nxp, nzp) or 1
+            off = ndi.gaussian_filter1d(rng.normal(0, 1, n_ + 8), 3)[4:4 + n_]
+            off = off / (np.abs(off).max() or 1) * 28
+            for t in range(n_):
+                f = t / n_
+                wpts.append((xa + (xb - xa) * f + nxp / ln * off[t], za + (zb - za) * f + nzp / ln * off[t]))
+        q = np.array([S(*pl.fwd(x_, z_)) for x_, z_ in wpts])
+        rr_, cc_ = skdraw.polygon(q[:, 1], q[:, 0], cls.shape)
+        inside = np.zeros(cls.shape, bool)
+        inside[rr_, cc_] = True
+        cm = inside.copy()
+        if 'below_m' in cf:                  # only the ground lower than this: the edge then follows the terrain
+            cm &= hs < cf['below_m']
+        cm = ndi.gaussian_filter(cm.astype(np.float32), 5) > .5   # soften the outline's corners
+        cls[cm & (cls == LAND)] = ROCK
+        lab_, nlab = ndi.label(cls == LAND)  # specks of ground left stranded inside the cliffs go too
+        if nlab:
+            sizes = ndi.sum(np.ones_like(lab_), lab_, range(nlab + 1))
+            ins = ndi.sum(inside, lab_, range(nlab + 1))
+            drop = (sizes < 6000) & (ins >= sizes * .9)
+            drop[0] = False
+            cls[drop[lab_]] = ROCK
     rock = morphology.remove_small_objects(cls == ROCK, max_size=150)   # stray specks only clutter open ground
     land = (cls == LAND) | ((cls == ROCK) & ~rock)
     ground_m = land | rock
@@ -460,6 +504,85 @@ def render_topo(site, m, out_dir):
                                     f'<path d="{d}" fill="none" stroke="{col}" stroke-width="3.2" stroke-dasharray="1 8" stroke-linecap="round" stroke-linejoin="round"/>'
                                     + arrows, mk, pts))
 
+    # roads and trails painted on the atlas map art (tools/roads.py), as lines on the plan
+    road_d = ''
+    walk_r = ndi.binary_dilation(land | shallow, iterations=6)
+    biome = BIOME.get(m['id'], 'temperate')
+    if biome in RD.GROUND:
+        rls = RD.roads_cached(site, m['id'], out_dir.parent / 'cache', biome)
+        ends_ = np.array([p_ for ln in rls for p_ in (ln[0], ln[-1])]) if rls else np.zeros((0, 2))
+        for i_, ln in enumerate(rls):
+            q = [S(*to_plan(x_, y_)) for x_, y_ in ln]
+            q = list(LineString(q).simplify(1.5).coords)
+            others = np.delete(ends_, [2 * i_, 2 * i_ + 1], axis=0)
+            joined = len(others) and min(np.hypot(*(others - np.array(e_)).T).min() for e_ in (ln[0], ln[-1])) < 8
+            if len(q) < 2 or (LineString(q).length < 40 and not joined):   # a short piece is kept when it links others
+                continue
+            on = [walk_r[int(min(max(y_, 0), H - 1)), int(min(max(x_, 0), W - 1))] for x_, y_ in q]
+            if np.mean(on) < .7:                 # painted over cliffs or sea: not a road anyone walks
+                continue
+            for _ in range(2):
+                q = [q[0]] + [p_ for a_, b_ in zip(q, q[1:]) for p_ in ((a_[0] * .75 + b_[0] * .25, a_[1] * .75 + b_[1] * .25),
+                                                                       (a_[0] * .25 + b_[0] * .75, a_[1] * .25 + b_[1] * .75))] + [q[-1]]
+            road_d += 'M' + 'L'.join(f'{x_:.1f},{y_:.1f}' for x_, y_ in q)
+
+    # mob areas drawn from descriptions (extras/): the walkable ground near the places a description names
+    named_at = {}
+    for k, it, _, _ in items:
+        named_at.setdefault(it['name'].strip().lower(), []).append(pos[id(it)])
+    walk_m = land | shallow
+    yy_, xx_ = np.ogrid[:H, :W]
+    for ar in ex.get('areas', []):
+        anchors = [p_ for n_ in ar.get('near', []) for p_ in named_at.get(n_.strip().lower(), [])]
+        if not anchors:
+            print(f"  area {ar['name']!r}: none of {ar.get('near')} found on the map, skipped")
+            continue
+        rad = ar.get('radius_m', 150) * PX_PER_M
+        north = ar.get('extend_north_m', 0)
+        pts_ = []
+        for ax, ay in anchors:
+            if north:                        # north is up on the sheet
+                n_ = max(2, int(north * PX_PER_M / (rad / 2)))
+                pts_ += [(ax, ay - north * PX_PER_M * t / n_) for t in range(n_ + 1)]
+            else:
+                pts_.append((ax, ay))
+        # spread over walkable ground from the places (so it follows valleys, not a circle), with an uneven edge
+        ds = 4
+        small = walk_m[::ds, ::ds]
+        cost = np.where(small, 1.0, np.inf)
+        starts = []
+        for ax, ay in pts_:
+            r0, c0 = int(min(max(ay / ds, 0), small.shape[0] - 1)), int(min(max(ax / ds, 0), small.shape[1] - 1))
+            if not small[r0, c0]:            # nearest walkable cell
+                rr0, cc0 = np.nonzero(small[max(r0 - 30, 0):r0 + 31, max(c0 - 30, 0):c0 + 31])
+                if not len(rr0):
+                    continue
+                k0 = np.argmin((rr0 + max(r0 - 30, 0) - r0) ** 2 + (cc0 + max(c0 - 30, 0) - c0) ** 2)
+                r0, c0 = rr0[k0] + max(r0 - 30, 0), cc0[k0] + max(c0 - 30, 0)
+            starts.append((int(r0), int(c0)))
+        if not starts:
+            continue
+        dist, _ = skgraph.MCP_Geometric(cost).find_costs(starts)
+        seed = sum(map(ord, ar['name']))
+        ph1, ph2 = seed % 7, seed % 11
+        gy_, gx_ = np.mgrid[:small.shape[0], :small.shape[1]]
+        mcx, mcy = np.mean([p_[0] for p_ in pts_]) / ds, np.mean([p_[1] for p_ in pts_]) / ds
+        th = np.arctan2(gy_ - mcy, gx_ - mcx)
+        reff = rad / ds * (1 + .2 * np.sin(3 * th + ph1) + .1 * np.sin(5 * th + ph2))
+        ms = np.isfinite(dist) & (dist <= reff)
+        mk_ = np.kron(ms, np.ones((ds, ds), bool))[:H, :W]
+        mk_ = np.pad(mk_, ((0, H - mk_.shape[0]), (0, W - mk_.shape[1])))
+        mk_ = ndi.gaussian_filter(mk_.astype(np.float32), 6) > .5
+        mk_ &= walk_m
+        mk_ = morphology.remove_small_objects(mk_, max_size=int(rad * rad * .08))
+        d_ = mask_path(mk_, 6, 2.0, 30)
+        if not d_:
+            continue
+        col_ = C['camp'] if ar.get('group') == 'camp' else C['named']
+        cy_, cx_ = (float(v_.mean()) for v_ in np.nonzero(mk_))
+        shapes.append(('areas', f'<path d="{d_}" fill="{col_}" fill-opacity=".11" fill-rule="evenodd" stroke="{col_}" stroke-width="2.2" '
+                                f'stroke-opacity=".7" stroke-dasharray="9 6"/>', ar, [(cx_, cy_)]))
+
     # foul water (a putrid oasis, a swamp, a bog) is drawn green: every pool within 220 m of a place with such a name
     foul_d = ''
     lakes, nl = ndi.label(cls == WATER)
@@ -478,46 +601,6 @@ def render_topo(site, m, out_dir):
 
     # exits first: they matter most for finding your way
     exits = [(it, *pos[id(it)]) for k, it, _, _ in items if (k == 'lb' and it.get('kind') == 'exit') or (k == 'mk' and it.get('toMap'))]
-    # walking routes from the middle of the zone to every zone line, worked out on the walk grid, so the way out
-    # (a narrow valley, a pass between cliffs) is easy to follow
-    trails = []
-    if exits:
-        def cell_of(it):
-            k = tree.query((it['x'], it['y']))[1]
-            return int(g['col'][k] // nx), int(g['col'][k] % nx)
-        cost = np.full(cls_g.shape, np.inf)
-        cost[cls_g == LAND] = 1.0
-        cost[cls_g == SHALLOW] = 4.0
-        cost[cls_g == WATER] = 12.0           # only swims where there is no way round
-        hubs = [it for k, it, _, _ in items if k == 'mk' and portal_kind(it) and 'x' in it]
-        if hubs:
-            hub = cell_of(hubs[0])
-        else:
-            rr, cc = np.nonzero(cls_g == LAND)
-            j = np.argmin((rr - rr.mean()) ** 2 + (cc - cc.mean()) ** 2)
-            hub = int(rr[j]), int(cc[j])
-        mcp = skgraph.MCP_Geometric(cost)
-        acc, _ = mcp.find_costs([hub])
-        drawn = set()
-        for it, _, _ in sorted(exits, key=lambda e: e[1]):
-            if 'x' not in it:
-                continue
-            end = cell_of(it)
-            if not np.isfinite(acc[end]):
-                continue
-            path = mcp.traceback(end)        # hub ... exit
-            i0 = max((i for i, q in enumerate(path) if q in drawn), default=0)
-            drawn.update(path)
-            seg = path[i0:]
-            if len(seg) < 8:
-                continue
-            pts = [S(*pl.fwd((c + .5) * cell + x0g, (r + .5) * cell + z0g)) for r, c in seg]
-            q = list(LineString(pts).simplify(2.5).coords)
-            for _ in range(3):                 # round the grid's corners off (Chaikin), keeping both ends
-                q = [q[0]] + [p_ for a_, b_ in zip(q, q[1:]) for p_ in ((a_[0] * .75 + b_[0] * .25, a_[1] * .75 + b_[1] * .25),
-                                                                       (a_[0] * .25 + b_[0] * .75, a_[1] * .25 + b_[1] * .75))] + [q[-1]]
-            trails.append('M' + 'L'.join(f'{x:.1f},{y:.1f}' for x, y in q))
-
     seen = []
     for it, X, Y in exits:
         name, tele = R.exit_label(it)
@@ -644,6 +727,13 @@ def render_topo(site, m, out_dir):
             txt.append(lay('named', b))
         else:
             late.append((lines, X, Y, r, 'named'))
+    for k_, _, ar, cpts in shapes:          # names for the hand-drawn mob areas, in italics, inside or near the area
+        if k_ != 'areas' or 'radius_m' not in ar:
+            continue
+        X, Y = cpts[0]
+        col_ = C['camp'] if ar.get('group') == 'camp' else C['named']
+        txt.append(lay('areas', place_block(boxes, [(ar['name'] + ' roam', 15, 'Italic', col_)], X, Y, 0,
+                                            ('below', 'above', 'right', 'left'))))
     for lines, X, Y, r, layer in callouts + late:   # camps, and the named mobs that had no room: off to the side on a leader line
         txt.append(lay(layer, callout_block(boxes, lines, X, Y, r, lead, layer)))
 
@@ -703,7 +793,7 @@ def render_topo(site, m, out_dir):
     # ---- key along the bottom
     key_items = [('tri', C['camp'], 'Mob camp'), ('dia', C['named'], 'Named mob, at its spawn spot'),
                  ('dia', C['out'], 'Named mob well above the zone’s level'), ('sq', C['npc'], 'NPC / vendor'),
-                 ('sq', C['service'], 'Service (fishing, respawn point...)'), ('exit', C['exit'], 'Zone line'), ('trail', C['trail'], 'Walking route to each zone line'),
+                 ('sq', C['service'], 'Service (fishing, respawn point...)'), ('exit', C['exit'], 'Zone line'), ('road', C['road'], 'Road or trail (from the MnM Atlas map art)'),
                  ('area', C['camp'], 'Where a kind of mob roams'), ('path', C['named'], 'Known patrol path of a named mob or NPC'),
                  ('port', R.PORTAL['wizard'][0], 'Portal or Exodus spot'),
                  ('water', C['water'], 'Water (swimmable)'), ('shallow', C['shallow'], 'Shallow water (wade)'), ('foul', C['foul'], 'Foul water (putrid, swamp)'),
@@ -744,7 +834,7 @@ def render_topo(site, m, out_dir):
                 'foul': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["foul"]}" stroke="{C["water_line"]}"/>',
                 'shallow': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["shallow"]}"/>',
                 'rock': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["rock"]}" stroke="{C["cliff"]}" stroke-width="1.6"/>',
-                'trail': f'<path d="M{x - 14},{y}H{x + 14}" stroke="{colr}" stroke-width="3" stroke-dasharray="7 4"/>',
+                'road': f'<path d="M{x - 14},{y}H{x + 14}" stroke="#fffaf0" stroke-width="6"/><path d="M{x - 14},{y}H{x + 14}" stroke="{colr}" stroke-width="2" stroke-dasharray="7 3"/>',
                 'area': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" rx="5" fill="{colr}" fill-opacity=".13" stroke="{colr}" stroke-width="1.8" stroke-dasharray="5 3"/>',
                 'path': f'<path d="M{x - 14},{y}H{x + 14}" stroke="{colr}" stroke-width="3" stroke-dasharray="1 6" stroke-linecap="round"/>',
                 'cont': f'<path d="M{x - 14},{y + 4}Q{x},{y - 10} {x + 14},{y + 4}" fill="none" stroke="{C["index"]}" stroke-width=".9" stroke-opacity=".55"/>'
@@ -799,10 +889,9 @@ def render_topo(site, m, out_dir):
         a(f'<path d="{land_d}" fill="none" stroke="{C["water_line"]}" stroke-width="1.2" stroke-linejoin="round"/>')
     a(lay('grid', f'<path d="{"".join(grid_lines)}" stroke="{C["grid"]}" stroke-width=".7" fill="none" opacity=".28"/>'))
     a(lay('contours', ''.join(clab)))
-    if trails:
-        d = ''.join(trails)
-        a(lay('trails', f'<path d="{d}" fill="none" stroke="#fff" stroke-width="7" stroke-opacity=".6" stroke-linecap="round" stroke-linejoin="round"/>'
-                        f'<path d="{d}" fill="none" stroke="{C["trail"]}" stroke-width="3" stroke-dasharray="12 7" stroke-linecap="round" stroke-linejoin="round"/>'))
+    if road_d:
+        a(lay('roads', f'<path d="{road_d}" fill="none" stroke="#fffaf0" stroke-width="6" stroke-opacity=".75" stroke-linecap="round" stroke-linejoin="round"/>'
+                       f'<path d="{road_d}" fill="none" stroke="{C["road"]}" stroke-width="2" stroke-dasharray="11 5" stroke-linecap="round" stroke-linejoin="round"/>'))
     a(''.join(lay(k, el) for k, el, _, _ in shapes if k == 'areas'))
     a(''.join(lay(k, el) for k, el, _, _ in shapes if k == 'paths'))
     a(''.join(lead))
@@ -856,6 +945,8 @@ def render_topo(site, m, out_dir):
     credit = R.footer_credit().replace('traced from', 'from')
     if att.get('text'):
         credit += f" {att['text'].rstrip('.')}."
+    if ex.get('credit'):
+        credit += f" {ex['credit'].rstrip('.')}."
     stamp = R.DRAWN or datetime.date.today().isoformat()
     a(f'<text x="{MARGIN}" y="{full_h - 26}" {tattr(16, "Regular")} fill="{C["sub"]}">{escape(credit)} '
       f'Unofficial fan map, in the spirit of the classic EQ Atlas · data of {stamp}</text>')
