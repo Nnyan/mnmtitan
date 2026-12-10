@@ -100,7 +100,7 @@ header{position:sticky;top:0;z-index:30;background:var(--card);border-bottom:1px
 .pill{display:inline-block;color:#fff;border-radius:10px;padding:0 7px;margin-left:3px;font-size:12px;font-weight:700}
 .W{background:#2d3a9e}.D{background:#2f7d32}.E{background:#b8860b}
 .hint{color:var(--sub);font-size:13px}
-#view{position:relative;overflow:hidden;background:#e9e6e0;cursor:grab;touch-action:none;border-bottom:1px solid var(--line)}
+#view{position:relative;overflow:hidden;background:#e9e6e0;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;border-bottom:1px solid var(--line)}
 #view.grabbing{cursor:grabbing}
 #view>svg{display:block;width:100%;height:100%;user-select:none}
 #view .zone{cursor:pointer}#view a:hover .zone{filter:brightness(.93)}
