@@ -8,7 +8,7 @@ ground a player can reach; ground nobody can reach (cliff tops, mountains) has n
 
 Usage: python topo.py <mnmatlas dir> <out dir> [zone ...]      (writes <out>/trial/<zone>.topo.svg)
 """
-import base64, io, math, re, sys, datetime
+import base64, io, math, os, re, sys, datetime
 from pathlib import Path
 from html import escape
 
@@ -16,7 +16,7 @@ import numpy as np
 from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
 from skimage import draw as skdraw, graph as skgraph, measure, morphology
-from shapely.geometry import LineString
+from shapely.geometry import LineString, Point
 from PIL import Image, ImageFont
 
 import ground
@@ -37,7 +37,7 @@ C = dict(paper='#ffffff', land='#f0dcae', ink='#24201b', label='#2b2620', sub='#
          contour='#8a6a48', index='#7a5634', cliff='#8b5a30', rock='#ebe7e1', hatch='#c3b9ab',
          water='#8ec2e4', shallow='#bfe0f2', water_line='#4a86b8', grid='#3e63ad', gridtxt='#2c4c8c',
          camp='#c0392b', named='#7d3c98', npc='#2e5f9e', service='#2e7d4f', exit='#d06a00', out='#b03a2e',
-         travel='#24201b', halo='#fbfaf7', foul='#93cf9b', road='#6b4a2b')
+         travel='#24201b', halo='#fbfaf7', foul='#93cf9b', road='#0f766e', road_est='#e08a00')
 # ground colours by height (low to high), per kind of land; a zone not listed uses 'temperate'
 BIOME = {'vale-of-zintar': 'desert', 'glass-flats': 'desert', 'shaded-dunes': 'desert'}
 TINTS = {'desert': [(0, (247, 237, 211)), (.35, (241, 221, 174)), (.68, (229, 196, 139)), (1, (205, 157, 100))],
@@ -261,6 +261,69 @@ def callout_block(boxes, lines, X, Y, r, lead, layer='named'):
     return text_block(lines, tx, ty, anc)
 
 
+def smooth_d(pts, tol):
+    """A gentle curve through a line: few corners kept (simplify), then rounded off (Chaikin)."""
+    q = list(LineString(pts).simplify(tol).coords)
+    if len(q) < 2:
+        return ''
+    for _ in range(4):
+        q = [q[0]] + [p_ for a_, b_ in zip(q, q[1:]) for p_ in ((a_[0] * .75 + b_[0] * .25, a_[1] * .75 + b_[1] * .25),
+                                                               (a_[0] * .25 + b_[0] * .75, a_[1] * .25 + b_[1] * .75))] + [q[-1]]
+    return 'M' + 'L'.join(f'{x:.1f},{y:.1f}' for x, y in q)
+
+
+def join_roads(segs, snap=28, spur=45):
+    """Join traced road pieces end to end into long lines, going straight on at junctions; drop short spurs."""
+    segs = [list(s) for s in segs if len(s) >= 2]
+    def L(s):
+        return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(s, s[1:]))
+    def ends_near(p, skip):
+        return [(j, e) for j, s in enumerate(segs) if j not in skip for e in (0, -1)
+                if math.hypot(s[e][0] - p[0], s[e][1] - p[1]) < snap]
+    # spurs: short pieces with one loose end that hang off a junction
+    changed = True
+    while changed:
+        changed = False
+        for i, s in enumerate(segs):
+            if L(s) >= spur:
+                continue
+            a_, b_ = ends_near(s[0], {i}), ends_near(s[-1], {i})
+            if bool(a_) != bool(b_):
+                other_end = a_ or b_
+                p = s[0] if a_ else s[-1]
+                if len(ends_near(p, {i})) >= 2:      # it hangs off a real junction
+                    segs.pop(i); changed = True; break
+    def heading(s, at_end):
+        a, b = (s[-1], s[max(-6, -len(s))]) if at_end else (s[0], s[min(5, len(s) - 1)])
+        return math.atan2(a[1] - b[1], a[0] - b[0])
+    lines, used = [], set()
+    for i in sorted(range(len(segs)), key=lambda k: -L(segs[k])):
+        if i in used:
+            continue
+        used.add(i)
+        line = list(segs[i])
+        for at_end in (True, False):
+            while True:
+                p = line[-1] if at_end else line[0]
+                h = heading(line, at_end)
+                cand = ends_near(p, used)
+                if not cand:
+                    break
+                def turn(c):
+                    j, e = c
+                    s = segs[j] if e == 0 else segs[j][::-1]
+                    hn = math.atan2(s[min(5, len(s) - 1)][1] - s[0][1], s[min(5, len(s) - 1)][0] - s[0][0])
+                    return abs((hn - h + math.pi) % (2 * math.pi) - math.pi)
+                j, e = min(cand, key=turn)
+                if turn((j, e)) > math.radians(100):
+                    break
+                used.add(j)
+                s = segs[j] if e == 0 else segs[j][::-1]
+                line = line + s[1:] if at_end else s[::-1][:-1] + line
+        lines.append(line)
+    return [l for l in lines if L(l) >= 30]
+
+
 def lay(name, svg):
     """Wrap svg in a layer group the viewer can switch on and off (class L-<name>)."""
     return f'<g class="L-{name}">{svg}</g>' if svg else ''
@@ -297,6 +360,45 @@ ARROW = {'north': '↑', 'south': '↓', 'east': '→', 'west': '←', 'up': '�
 
 
 # ---------------------------------------------------------------- the sheet
+
+ROCK_TINTS = {'desert': [(0, (222, 184, 132)), (.35, (196, 148, 96)), (.7, (163, 116, 74)), (1, (132, 92, 60))],
+              'temperate': [(0, (196, 186, 160)), (.4, (164, 150, 124)), (.75, (132, 120, 100)), (1, (108, 98, 84))]}
+
+
+def rock_relief(rock, ht, land, biome, seed=0):
+    """Colour for ground nobody can reach: there are no heights there, so a made-up rugged relief rises from the
+    edge of the walkable ground (steep at first, then rolling), shaded like the real terrain but harder."""
+    H, W = rock.shape
+    dist, (ir, ic) = ndi.distance_transform_edt(rock, return_indices=True)
+    base = ndi.gaussian_filter(ht[ir, ic], 30)        # nearest-edge height, softened (its seams are straight lines)
+    dist = ndi.gaussian_filter(dist, 10)               # and no crease where the edges' distances meet
+    rng = np.random.default_rng(seed)
+    def noise(sig):
+        n = ndi.gaussian_filter(rng.standard_normal((H // 4 + 1, W // 4 + 1)).astype(np.float32), sig / 4)
+        n = np.kron(n / (n.std() or 1), np.ones((4, 4), np.float32))[:H, :W]
+        return ndi.gaussian_filter(n, 2)
+    ridges = 1 - np.abs(noise(14))           # ridged noise reads as crags
+    m_per_px = 1 / PX_PER_M
+    rise = 70 * (1 - np.exp(-dist * m_per_px / 35)) + 45 * (1 - np.exp(-dist * m_per_px / 260))
+    hr = base + rise * (0.75 + 0.25 * noise(60)) + 9 * ridges * np.clip(dist * m_per_px / 20, 0, 1) + 3 * noise(5)
+    t = np.clip(rise / 115 + .08 * noise(30), 0, 1)
+    stops = ROCK_TINTS.get(biome, ROCK_TINTS['temperate'])
+    rgb = np.zeros((H, W, 3), np.float32)
+    for (t0, c0), (t1, c1) in zip(stops, stops[1:]):
+        k = ((t >= t0) & (t <= t1))[..., None]
+        f = ((t - t0) / (t1 - t0))[..., None]
+        rgb = np.where(k, np.array(c0, np.float32) * (1 - f) + np.array(c1, np.float32) * f, rgb)
+    gy, gx = np.gradient(ndi.gaussian_filter(hr, 1.2), m_per_px)
+    slope = np.arctan(np.hypot(gx, gy))
+    aspect = np.arctan2(-gx, gy)
+    sh = 0
+    for az_deg, wgt in ((315, .65), (255, .35)):   # two lights, as hand-shaded relief does
+        az = math.radians(az_deg)
+        sh = sh + wgt * (np.sin(math.radians(45)) * np.cos(slope) + np.cos(math.radians(45)) * np.sin(slope) * np.cos(az - aspect))
+    rgb *= np.clip(0.62 + 0.55 * sh, 0.55, 1.12)[..., None]
+    a = np.where(rock, 255, 0)
+    return rgb, a
+
 
 EXTRAS = Path(__file__).resolve().parent.parent / 'extras'
 
@@ -417,6 +519,10 @@ def render_topo(site, m, out_dir):
     shade = np.sin(alt) * np.cos(slope) + np.cos(alt) * np.sin(slope) * np.cos(az - aspect)
     rgb *= np.clip(0.9 + 0.16 * (shade - np.sin(alt)), 0.84, 1.04)[..., None]
     alpha = ndi.binary_erosion(land, iterations=1).astype(np.uint8) * 255
+    if rock.any():                           # unreachable ground: drawn as rugged rock rising from the edge
+        rgb_r, a_r = rock_relief(rock, ht, land, BIOME.get(m['id'], 'temperate'), seed=sum(map(ord, m['id'])))
+        rgb = np.where(rock[..., None], rgb_r, rgb)
+        alpha = np.where(rock, a_r, alpha).astype(np.uint8)
     img = Image.fromarray(np.dstack([np.clip(rgb, 0, 255).astype(np.uint8), alpha]), 'RGBA')
     img = img.resize((max(1, W // 2), max(1, H // 2)), Image.BILINEAR)
     buf = io.BytesIO(); img.save(buf, 'PNG', optimize=True)
@@ -505,26 +611,109 @@ def render_topo(site, m, out_dir):
                                     + arrows, mk, pts))
 
     # roads and trails painted on the atlas map art (tools/roads.py), as lines on the plan
-    road_d = ''
+    # roads and trails: traced from the atlas map art (tools/roads.py), joined into long smooth lines; then the
+    # likely missing stretches are estimated (gaps between pieces, loose ends and big places led onto the road or
+    # to a nearby zone line) along easy walkable ground. Estimated stretches are drawn in their own colour.
+    road_d, est_d = '', ''
     walk_r = ndi.binary_dilation(land | shallow, iterations=6)
     biome = BIOME.get(m['id'], 'temperate')
-    if biome in RD.GROUND:
-        rls = RD.roads_cached(site, m['id'], out_dir.parent / 'cache', biome)
-        ends_ = np.array([p_ for ln in rls for p_ in (ln[0], ln[-1])]) if rls else np.zeros((0, 2))
-        for i_, ln in enumerate(rls):
-            q = [S(*to_plan(x_, y_)) for x_, y_ in ln]
-            q = list(LineString(q).simplify(1.5).coords)
-            others = np.delete(ends_, [2 * i_, 2 * i_ + 1], axis=0)
-            joined = len(others) and min(np.hypot(*(others - np.array(e_)).T).min() for e_ in (ln[0], ln[-1])) < 8
-            if len(q) < 2 or (LineString(q).length < 40 and not joined):   # a short piece is kept when it links others
+    rls = RD.roads_cached(site, m['id'], out_dir.parent / 'cache', biome) if biome in RD.GROUND else []
+    segs = []
+    for ln in rls:
+        q = [S(*to_plan(x_, y_)) for x_, y_ in ln]
+        on = [walk_r[int(min(max(y_, 0), H - 1)), int(min(max(x_, 0), W - 1))] for x_, y_ in q]
+        if len(q) >= 2 and np.mean(on) >= .7:     # painted over cliffs or sea: not a road anyone walks
+            segs.append(q)
+    road_lines, est_lines = join_roads(segs), []
+    def wiggly(l):                            # roads are walked: a short piece that winds back on itself is a mark in the art
+        L = LineString(l)
+        return (not L.is_simple and L.length < 800) or (L.length < 400 and L.length > 1.6 * max(1.0, Point(l[0]).distance(Point(l[-1]))))
+    road_lines = [l for l in road_lines if not wiggly(l)]
+    if road_lines:                            # a short piece on its own is more likely paving or a mark in the art
+        longest = max(LineString(l).length for l in road_lines)
+        road_lines = [l for l in road_lines if LineString(l).length >= min(300, longest)
+                      or any(LineString(l).distance(LineString(o)) < 12 for o in road_lines if o is not l and LineString(o).length >= 300)]
+    if road_lines:
+        ds = 4                                       # estimate on a coarser grid: walkable, gentle slopes preferred
+        walk_s = (land | shallow)[::ds, ::ds]
+        gy_, gx_ = np.gradient(ht[::ds, ::ds], ds / PX_PER_M)
+        cost = np.where(walk_s, 1 + 10 * np.hypot(gx_, gy_), np.inf)
+        cost[(cls[::ds, ::ds] == SHALLOW)] *= 3
+        net = np.zeros(walk_s.shape, bool)
+        for ln in road_lines:
+            for x_, y_ in LineString(ln).segmentize(ds).coords:
+                net[min(int(y_ / ds), net.shape[0] - 1), min(int(x_ / ds), net.shape[1] - 1)] = True
+        def snap(x_, y_):
+            r0, c0 = int(min(max(y_ / ds, 0), walk_s.shape[0] - 1)), int(min(max(x_ / ds, 0), walk_s.shape[1] - 1))
+            if walk_s[r0, c0]:
+                return r0, c0
+            rr0, cc0 = np.nonzero(walk_s[max(r0 - 15, 0):r0 + 16, max(c0 - 15, 0):c0 + 16])
+            if not len(rr0):
+                return None
+            k0 = np.argmin((rr0 + max(r0 - 15, 0) - r0) ** 2 + (cc0 + max(c0 - 15, 0) - c0) ** 2)
+            return int(rr0[k0] + max(r0 - 15, 0)), int(cc0[k0] + max(c0 - 15, 0))
+        def link(a_pt, target, max_m):
+            """Cheapest gentle way from a_pt to the target mask (or a point), if it is no longer than max_m."""
+            st = snap(*a_pt)
+            if st is None:
+                return None
+            mcp = skgraph.MCP_Geometric(cost)
+            acc, _ = mcp.find_costs([st])
+            if isinstance(target, tuple):
+                end = snap(*target)
+                if end is None or not np.isfinite(acc[end]):
+                    return None
+            else:
+                cand = target & np.isfinite(acc)
+                cand[max(st[0] - 3, 0):st[0] + 4, max(st[1] - 3, 0):st[1] + 4] = False
+                if not cand.any():
+                    return None
+                rr0, cc0 = np.nonzero(cand)
+                k0 = np.argmin(acc[rr0, cc0])
+                end = (rr0[k0], cc0[k0])
+            path = mcp.traceback(end)
+            pts_ = [((c_ + .5) * ds, (r_ + .5) * ds) for r_, c_ in path]
+            if len(pts_) < 2 or LineString(pts_).length > max_m * PX_PER_M:
+                return None
+            return pts_
+        # pieces on their own: joined once to the rest of the road, from whichever end is nearer
+        exit_pts = [pos[id(it)] for k, it, _, _ in items if (k == 'lb' and it.get('kind') == 'exit') or (k == 'mk' and it.get('toMap'))]
+        def net_of(lines_):
+            n_ = np.zeros_like(net)
+            for o in lines_:
+                for x_, y_ in LineString(o).segmentize(ds).coords:
+                    n_[min(int(y_ / ds), n_.shape[0] - 1), min(int(x_ / ds), n_.shape[1] - 1)] = True
+            return n_
+        main = max(range(len(road_lines)), key=lambda k_: LineString(road_lines[k_]).length)
+        for li, ln in enumerate(road_lines):
+            if li == main:
                 continue
-            on = [walk_r[int(min(max(y_, 0), H - 1)), int(min(max(x_, 0), W - 1))] for x_, y_ in q]
-            if np.mean(on) < .7:                 # painted over cliffs or sea: not a road anyone walks
+            others = [o for lj, o in enumerate(road_lines) if lj != li] + est_lines
+            if any(LineString(o).distance(LineString(ln)) < 12 for o in others):
                 continue
-            for _ in range(2):
-                q = [q[0]] + [p_ for a_, b_ in zip(q, q[1:]) for p_ in ((a_[0] * .75 + b_[0] * .25, a_[1] * .75 + b_[1] * .25),
-                                                                       (a_[0] * .25 + b_[0] * .75, a_[1] * .25 + b_[1] * .75))] + [q[-1]]
-            road_d += 'M' + 'L'.join(f'{x_:.1f},{y_:.1f}' for x_, y_ in q)
+            other_net = net_of(others)
+            tries = [p_ for p_ in (link(ln[0], other_net, 600), link(ln[-1], other_net, 600)) if p_]
+            if tries:
+                est_lines.append(min(tries, key=lambda p_: LineString(p_).length))
+        # zone lines and the big places with no road to them: led onto the nearest road if it is not far
+        big = [pos[id(p_)] for p_ in places if p_.get('priority', 0) >= 70]
+        for tgt in exit_pts + big:
+            allr = road_lines + est_lines
+            if min(LineString(o).distance(Point(tgt)) for o in allr) < 160:
+                continue
+            all_net = net.copy()
+            for o in est_lines:
+                for x_, y_ in LineString(o).segmentize(ds).coords:
+                    all_net[min(int(y_ / ds), net.shape[0] - 1), min(int(x_ / ds), net.shape[1] - 1)] = True
+            pth = link(tgt, all_net, 1300)
+            if pth:
+                est_lines.append(pth[::-1])
+    for ln in road_lines:
+        if os.environ.get('TOPO_DEBUG'):
+            L_ = LineString(ln); print('  road', int(L_.length), L_.is_simple, [int(v) for v in ln[0]], [int(v) for v in ln[-1]])
+        road_d += smooth_d(ln, 9)
+    for ln in est_lines:
+        est_d += smooth_d(ln, 14)
 
     # mob areas drawn from descriptions (extras/): the walkable ground near the places a description names
     named_at = {}
@@ -793,7 +982,7 @@ def render_topo(site, m, out_dir):
     # ---- key along the bottom
     key_items = [('tri', C['camp'], 'Mob camp'), ('dia', C['named'], 'Named mob, at its spawn spot'),
                  ('dia', C['out'], 'Named mob well above the zone’s level'), ('sq', C['npc'], 'NPC / vendor'),
-                 ('sq', C['service'], 'Service (fishing, respawn point...)'), ('exit', C['exit'], 'Zone line'), ('road', C['road'], 'Road or trail (from the MnM Atlas map art)'),
+                 ('sq', C['service'], 'Service (fishing, respawn point...)'), ('exit', C['exit'], 'Zone line'), ('road', C['road'], 'Road or trail (traced from the MnM Atlas map art)'), ('road_est', C['road_est'], 'Road, estimated (gaps, and on to zone lines)'),
                  ('area', C['camp'], 'Where a kind of mob roams'), ('path', C['named'], 'Known patrol path of a named mob or NPC'),
                  ('port', R.PORTAL['wizard'][0], 'Portal or Exodus spot'),
                  ('water', C['water'], 'Water (swimmable)'), ('shallow', C['shallow'], 'Shallow water (wade)'), ('foul', C['foul'], 'Foul water (putrid, swamp)'),
@@ -833,8 +1022,10 @@ def render_topo(site, m, out_dir):
                 'water': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["water"]}" stroke="{C["water_line"]}"/>',
                 'foul': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["foul"]}" stroke="{C["water_line"]}"/>',
                 'shallow': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["shallow"]}"/>',
-                'rock': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["rock"]}" stroke="{C["cliff"]}" stroke-width="1.6"/>',
-                'road': f'<path d="M{x - 14},{y}H{x + 14}" stroke="#fffaf0" stroke-width="6"/><path d="M{x - 14},{y}H{x + 14}" stroke="{colr}" stroke-width="2" stroke-dasharray="7 3"/>',
+                'rock': f'<rect x="{x - 14}" y="{y - 8}" width="10" height="16" fill="#dcb684"/><rect x="{x - 4}" y="{y - 8}" width="9" height="16" fill="#b5875a"/>'
+                        f'<rect x="{x + 5}" y="{y - 8}" width="9" height="16" fill="#86603e"/><rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="none" stroke="{C["cliff"]}" stroke-width="1"/>',
+                'road': f'<path d="M{x - 14},{y}H{x + 14}" stroke="#fff" stroke-width="7"/><path d="M{x - 14},{y}H{x + 14}" stroke="{colr}" stroke-width="3.4"/>',
+                'road_est': f'<path d="M{x - 14},{y}H{x + 14}" stroke="#fff" stroke-width="7"/><path d="M{x - 14},{y}H{x + 14}" stroke="{colr}" stroke-width="3.4" stroke-dasharray="7 4"/>',
                 'area': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" rx="5" fill="{colr}" fill-opacity=".13" stroke="{colr}" stroke-width="1.8" stroke-dasharray="5 3"/>',
                 'path': f'<path d="M{x - 14},{y}H{x + 14}" stroke="{colr}" stroke-width="3" stroke-dasharray="1 6" stroke-linecap="round"/>',
                 'cont': f'<path d="M{x - 14},{y + 4}Q{x},{y - 10} {x + 14},{y + 4}" fill="none" stroke="{C["index"]}" stroke-width=".9" stroke-opacity=".55"/>'
@@ -880,18 +1071,20 @@ def render_topo(site, m, out_dir):
         a(f'<path d="{land_d}" fill="{C["land"]}" fill-rule="evenodd"/>')
     a(f'<image href="{tint_href}" width="{W}" height="{H}" preserveAspectRatio="none"/>')
     if rock_d:
-        a(f'<path d="{rock_d}" fill="{C["rock"]}" fill-rule="evenodd"/>')
+        pass                                 # unreachable ground is painted in the relief image
     a(lay('contours', f'<path d="{"".join(minor)}" fill="none" stroke="{C["contour"]}" stroke-width=".5" stroke-opacity=".3" stroke-linejoin="round"/>'
                       f'<path d="{"".join(major)}" fill="none" stroke="{C["index"]}" stroke-width=".9" stroke-opacity=".55" stroke-linejoin="round"/>'))
     if rock_d:
-        a(f'<path d="{rock_d}" fill="none" stroke="{C["cliff"]}" stroke-width="2.4" stroke-linejoin="round"/>')
+        a(f'<path d="{rock_d}" fill="none" stroke="{C["cliff"]}" stroke-width="1.4" stroke-opacity=".55" stroke-linejoin="round"/>')
     if land_d:                             # the coastline, and lake shores
         a(f'<path d="{land_d}" fill="none" stroke="{C["water_line"]}" stroke-width="1.2" stroke-linejoin="round"/>')
     a(lay('grid', f'<path d="{"".join(grid_lines)}" stroke="{C["grid"]}" stroke-width=".7" fill="none" opacity=".28"/>'))
     a(lay('contours', ''.join(clab)))
-    if road_d:
-        a(lay('roads', f'<path d="{road_d}" fill="none" stroke="#fffaf0" stroke-width="6" stroke-opacity=".75" stroke-linecap="round" stroke-linejoin="round"/>'
-                       f'<path d="{road_d}" fill="none" stroke="{C["road"]}" stroke-width="2" stroke-dasharray="11 5" stroke-linecap="round" stroke-linejoin="round"/>'))
+    if road_d or est_d:                    # roads stand out on any ground: a white edge, a strong colour
+        a(lay('roads', (f'<path d="{est_d}" fill="none" stroke="#fff" stroke-width="7.5" stroke-opacity=".9" stroke-linecap="round" stroke-linejoin="round"/>'
+                        f'<path d="{est_d}" fill="none" stroke="{C["road_est"]}" stroke-width="3.4" stroke-dasharray="12 7" stroke-linecap="round" stroke-linejoin="round"/>' if est_d else '')
+                       + (f'<path d="{road_d}" fill="none" stroke="#fff" stroke-width="7.5" stroke-opacity=".9" stroke-linecap="round" stroke-linejoin="round"/>'
+                          f'<path d="{road_d}" fill="none" stroke="{C["road"]}" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>' if road_d else '')))
     a(''.join(lay(k, el) for k, el, _, _ in shapes if k == 'areas'))
     a(''.join(lay(k, el) for k, el, _, _ in shapes if k == 'paths'))
     a(''.join(lead))
