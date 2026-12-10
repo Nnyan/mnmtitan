@@ -934,6 +934,26 @@ def render_topo(site, m, out_dir):
     for it, X, Y in sorted(loose, key=lambda t: t[0]['name'].lower()):
         mob_list.append(('named', it['name'], lv_of(it), is_out(it)))
 
+    # the same list for the viewer's legend panel: camps of one name merged, each with every spot it is at
+    def lv_txt(lv):
+        return lv or ''
+    leg_mobs, by_name = [], {}
+    for c, X, Y in sorted(camps, key=lambda t: t[0]['name'].lower()):
+        key_ = c['name'].strip().lower()
+        if key_ not in by_name:
+            by_name[key_] = {'name': c['name'], 'lv': [], 'at': [], 'named': []}
+            leg_mobs.append(by_name[key_])
+        e_ = by_name[key_]
+        e_['at'].append([round(X, 1), round(Y, 1)])
+        if lv_of(c) and lv_of(c) not in e_['lv']:
+            e_['lv'].append(lv_of(c))
+        for it, x_, y_ in sorted(members[id(c)], key=lambda t: t[0]['name'].lower()):
+            e_['named'].append({'name': it['name'], 'lv': lv_txt(lv_of(it)), 'bad': bool(is_out(it)), 'at': [round(x_, 1), round(y_, 1)]})
+    leg_loose = [{'name': it['name'], 'lv': lv_txt(lv_of(it)), 'bad': bool(is_out(it)), 'at': [round(X, 1), round(Y, 1)]}
+                 for it, X, Y in sorted(loose, key=lambda t: t[0]['name'].lower())]
+    for e_ in leg_mobs:
+        e_['lv'] = ', '.join(e_['lv'])
+
     # elevation labels along index contours, kept clear of everything else
     clab = []
     for lv, ls in sorted(index_lines, key=lambda t: -t[1].length):
@@ -1033,8 +1053,38 @@ def render_topo(site, m, out_dir):
     # ---- assemble
     o = []
     a = o.append
-    a(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {full_w} {full_h}" width="{full_w}" height="{full_h}" font-family="{FAMILY}">')
+    map_view = [0, TOP + MARGIN - 52, full_w, H + 52 + 40]      # the map and its grid numbers, without title or key
+    a(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {full_w} {full_h}" width="{full_w}" height="{full_h}" font-family="{FAMILY}" '
+      f'data-map-view="{" ".join(f"{v_:g}" for v_ in map_view)}">')
     a(f'<style>{fonts_css()} .halo{{paint-order:stroke;stroke:{C["halo"]};stroke-width:3.2px;stroke-linejoin:round}}</style>')
+    # everything the key says, as data: a viewer shows it in its own panel instead of below the map
+    info = []
+    if zm.get('mob_min') is not None:
+        info.append(['Mob levels', f"{zm['mob_min']}–{zm['mob_max']}"])
+    if zm.get('recommended'):
+        info.append(['Recommended', f"{zm['recommended']}" + (' (est.)' if (zm.get('rec_source') or '').startswith('est') else '')])
+    pk_ = sorted({p['kind'] for p in zm.get('portals', [])}, key=list(R.PORTAL).index)
+    if pk_:
+        info.append(['Portals', ', '.join(R.PORTAL[k][2] for k in pk_)])
+    groups_ = {'Mobs': ['tri', 'dia', 'dia_out', 'area', 'path'], 'People and travel': ['sq', 'sq_svc', 'exit', 'port', 'road', 'road_est'],
+               'Terrain': ['water', 'shallow', 'foul', 'rock', 'cont']}
+    kinds_ = ['tri', 'dia', 'dia_out', 'sq', 'sq_svc', 'exit', 'road', 'road_est', 'area', 'path', 'port', 'water', 'shallow', 'foul', 'rock', 'cont']
+    by_kind = {kinds_[i]: (kind, colr, label) for i, (kind, colr, label) in enumerate(key_items)}
+    att_ = m.get('attribution') or {}
+    credit_ = R.footer_credit().replace('traced from', 'from')
+    if att_.get('text'):
+        credit_ += f" {att_['text'].rstrip('.')}."
+    if ex.get('credit'):
+        credit_ += f" {ex['credit'].rstrip('.')}."
+    legend = {'id': m['id'], 'title': m['title'], 'info': info,
+              'key': [{'group': g_, 'items': [{'svg': key_sym(by_kind[k][0], by_kind[k][1], 0, 0), 'label': by_kind[k][2]}
+                                             for k in ks if k in by_kind]} for g_, ks in groups_.items()],
+              'mobs': leg_mobs, 'loose': leg_loose, 'offset': [MARGIN, TOP + MARGIN], 'px_per_m': PX_PER_M,
+              'notes': f'Contours every {CI} m, labelled every {INDEX} m. Elevations in metres (world y); sea level about +5 m. '
+                       f'Grid every {GRID_M} m in world x (north) and z.',
+              'credit': credit_ + f' Unofficial fan map, in the spirit of the classic EQ Atlas · data of {R.DRAWN or datetime.date.today().isoformat()}'}
+    import json as _json
+    a(f'<metadata id="topo-legend">{escape(_json.dumps(legend, ensure_ascii=False), quote=False)}</metadata>')
     a('<defs><pattern id="xh" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
       f'<path d="M0,0V9M0,0H9" stroke="{C["hatch"]}" stroke-width=".9" fill="none"/></pattern>'
       '<filter id="soft" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="4"/></filter>'
@@ -1042,6 +1092,7 @@ def render_topo(site, m, out_dir):
     a(f'<rect width="{full_w}" height="{full_h}" fill="{C["paper"]}"/>')
 
     # title block
+    a('<g id="sheet-title">')
     title = m['title'].upper()
     a(f'<text x="{full_w - MARGIN}" y="66" {tattr(46, "Bold")} text-anchor="end" fill="{C["ink"]}" letter-spacing="1">{escape(title)}</text>')
     sub = f'Monsters & Memories · Topographic zone sheet · {GRID_M} m grid'
@@ -1058,6 +1109,7 @@ def render_topo(site, m, out_dir):
         a(f'<text x="{full_w - MARGIN}" y="116" {tattr(15, "SemiBold")} text-anchor="end" fill="{C["out"]}">{escape("   ·   ".join(bits))}</text>')
     a(f'<text x="{MARGIN}" y="40" {tattr(12, "SemiBold")} fill="{C["sub"]}" letter-spacing="1">MNM TITAN · UNOFFICIAL FAN MAP</text>')
     a(f'<text x="{MARGIN}" y="58" {tattr(12, "Regular")} fill="{C["sub"]}">True top-down view · heights from the MnM Atlas walk data</text>')
+    a('</g>')
 
     a(f'<g transform="translate({MARGIN},{TOP + MARGIN})">')
     a(f'<g clip-path="url(#mapclip)">')
@@ -1098,6 +1150,7 @@ def render_topo(site, m, out_dir):
 
     # bottom: north arrow, scale bar, notes, key, credits
     ky = key_top
+    a('<g id="sheet-key">')
     a(f'<g transform="translate({MARGIN + 30},{ky + 40})"><path d="M0,-30L9,6L0,0L-9,6Z" fill="{C["ink"]}"/>'
       f'<text y="24" {tattr(13, "Bold")} text-anchor="middle" fill="{C["ink"]}">N</text></g>')
     sb_m = 500
@@ -1142,6 +1195,7 @@ def render_topo(site, m, out_dir):
     stamp = R.DRAWN or datetime.date.today().isoformat()
     a(f'<text x="{MARGIN}" y="{full_h - 26}" {tattr(16, "Regular")} fill="{C["sub"]}">{escape(credit)} '
       f'Unofficial fan map, in the spirit of the classic EQ Atlas · data of {stamp}</text>')
+    a('</g>')
     a('</svg>')
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1157,10 +1211,20 @@ def main():
     site, out = Path(sys.argv[1]), Path(sys.argv[2])
     want = set(sys.argv[3:]) or {'vale-of-zintar'}
     R.setup(out)
+    import json, shutil
+    pv = out / 'trial' / 'preview'               # a ready-to-serve viewer: the page, every sheet, and the zone list
+    pv.mkdir(parents=True, exist_ok=True)
+    zl = pv / 'zones.json'
+    zones = {z['id']: z for z in (json.loads(zl.read_text(encoding='utf-8')) if zl.exists() else [])}
     for m in R.rjson(site / 'data' / 'maps.json')['maps']:
         if m['id'] in want:
             r = render_topo(site, m, out / 'trial')
             print(f"{m['id']}: " + (f'{r[0].name} map {r[1]}x{r[2]} px, {r[3]} contour lines' if r else 'skipped (trial covers single-level outdoor zones)'))
+            if r:
+                shutil.copyfile(r[0], pv / f"{m['id']}.svg")
+                zones[m['id']] = {'id': m['id'], 'title': m['title']}
+    zl.write_text(json.dumps(sorted(zones.values(), key=lambda z: z['title']), indent=1), encoding='utf-8')
+    shutil.copyfile(Path(__file__).resolve().parent / 'topo-preview' / 'index.html', pv / 'index.html')
 
 
 if __name__ == '__main__':

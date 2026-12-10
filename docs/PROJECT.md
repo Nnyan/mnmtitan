@@ -148,9 +148,36 @@ The second argument is the **site output folder `out`**, not `out/trial`:
 `tools/roads.py` caches its traced roads in `out/cache/<zone>.roads.json`. The cache is keyed to the git revision
 of the tile folder, and tracing takes about 30 seconds.
 
-**Preview.** Copy `tools/topo-preview/index.html` to `out/trial/preview/`, copy the sheets there as `<zone>.svg`,
-then run `python3 -m http.server` in that folder. The preview has a zone picker (with hash links), pan and zoom,
-and a Layers menu (stored in localStorage under `topo-layers-off`).
+**Preview.** Each run also writes a ready-to-serve viewer to `out/trial/preview/`:
+* `index.html`, copied from `tools/topo-preview/index.html`;
+* each sheet, saved as `<zone>.svg`;
+* `zones.json`, listing every zone rendered so far.
+
+Serve it with `python3 -m http.server` from that folder. The viewer has:
+* a zone picker, which remembers the last zone and supports `#zone` hash links;
+* pan and zoom;
+* a Layers menu, remembered in localStorage (`topo-layers-off`);
+* a **legend panel**, described below.
+
+**The legend panel is the default for every zone.** The viewer shows the legend in its own panel, beside the map
+on wide screens and below it on phones, instead of drawn under the map.
+* The panel scrolls separately from the map, and has its own text size (A−/A+, or ctrl+wheel). The panel can be
+  dragged wider and hidden; its size and on/off state are remembered.
+* The panel shows:
+  * the zone's levels and portals;
+  * a scale bar that follows the map zoom;
+  * the map key, in groups;
+  * "Mobs and levels", with a filter box. Camps that share a name are merged into one row, with "N camps".
+    Clicking a row zooms to it and flashes a ring; clicking again cycles through that name's camps.
+  * the credits.
+
+Nothing needs setting up per zone:
+* `render_topo` writes the legend content as JSON into each sheet, in `<metadata id="topo-legend">`. This holds
+  the key symbols as SVG snippets, and the mob positions in map-local pixels, plus `offset`.
+* The sheet carries `data-map-view` (the map area without its title and key).
+* The title block and drawn key are in `<g id="sheet-title">` and `<g id="sheet-key">`. The viewer hides them,
+  but they stay in the file, so PNG and print exports are still the full sheet with its key.
+* Any new zone rendered by topo.py gets the same legend.
 
 **Visual checks.** The owner wants every visual change checked before it is shown. Do it with Playwright (Chromium
 is preinstalled on the cloud sandbox), taking screenshots of the whole sheet and of close-ups. While iterating,
@@ -262,7 +289,8 @@ This feedback came from several rounds on the Vale of Zintar topo sheet. Keep to
 
 | Commit | What |
 |---|---|
-| (this) | Topo: soft see-through rock; project notes (this file); topo preview page in the repo |
+| (this) | Topo viewer: legend in its own panel (own zoom, grouped key, clickable mob list), embedded legend data, preview folder written by topo.py |
+| ec922bc | Topo: soft see-through rock; project notes (this file); topo preview page in the repo |
 | 627ba7c | Topo: rock relief, smoother roads, estimated road links (amber), winding pieces dropped |
 | e218a1e | Topo: roads traced from atlas art, wiki-based mob areas for Vale, Keeper's Bight valley walls |
 | ba47ba3 | Topo: switchable layers, mob areas and patrol paths from atlas shapes |
@@ -285,7 +313,9 @@ This feedback came from several rounds on the Vale of Zintar topo sheet. Keep to
    * Try every single-floor outdoor zone.
    * Multi-floor zones and dungeons aren't supported.
 3. **Bring the topo style into the build and site** (for example as a style switch on zone pages), once the owner
-   approves the look.
+   approves the look. Reuse the legend panel from `tools/topo-preview/index.html`, which reads the embedded legend
+   data. The main hand-drawn site (`site.py`) still shows its legend as a section below the map; the owner wants
+   one consistent template.
 4. **Mob areas for other zones.** These come from atlas marker shapes (13 zones have them) or from `extras` written
    with a named source. Only Vale of Zintar has description-based areas so far.
 5. **The Keeper's Bight valley.** The walk data there shows a basin rather than walls, so the walls are a
