@@ -15,7 +15,7 @@ from html import escape
 import numpy as np
 from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
-from skimage import measure, morphology
+from skimage import graph as skgraph, measure, morphology
 from shapely.geometry import LineString
 from PIL import Image, ImageFont
 
@@ -36,7 +36,7 @@ C = dict(paper='#ffffff', land='#f0dcae', ink='#24201b', label='#2b2620', sub='#
          contour='#8a6a48', index='#7a5634', cliff='#8b5a30', rock='#ebe7e1', hatch='#c3b9ab',
          water='#8ec2e4', shallow='#bfe0f2', water_line='#4a86b8', grid='#3e63ad', gridtxt='#2c4c8c',
          camp='#c0392b', named='#7d3c98', npc='#2e5f9e', service='#2e7d4f', exit='#d06a00', out='#b03a2e',
-         travel='#24201b', halo='#fbfaf7', foul='#93cf9b')
+         travel='#24201b', halo='#fbfaf7', foul='#93cf9b', trail='#a0522d')
 # ground colours by height (low to high), per kind of land; a zone not listed uses 'temperate'
 BIOME = {'vale-of-zintar': 'desert', 'glass-flats': 'desert', 'shaded-dunes': 'desert'}
 TINTS = {'desert': [(0, (247, 237, 211)), (.35, (241, 221, 174)), (.68, (229, 196, 139)), (1, (205, 157, 100))],
@@ -190,7 +190,7 @@ def block_size(lines):
     return max(tw(t, s, w) for t, s, w, _ in lines), sum(s * 1.26 for _, s, _, _ in lines)
 
 
-def place_block(boxes, lines, X, Y, r, prefer=('right', 'left', 'below', 'above')):
+def place_block(boxes, lines, X, Y, r, prefer=('right', 'left', 'below', 'above'), force=True):
     """Put a label block beside a symbol of radius r at (X, Y) without covering other labels. Returns svg."""
     lines = [(t, round(sz * LS), w, c) for t, sz, w, c in lines]
     bw, bh = block_size(lines)
@@ -217,6 +217,8 @@ def place_block(boxes, lines, X, Y, r, prefer=('right', 'left', 'below', 'above'
                     choice = (tx, ty, anc, b); break
             if choice:
                 break
+    if choice is None and not force:
+        return None
     if choice is None:
         tx, ty, anc = spots[prefer[0]]
         x0 = tx if anc == 'start' else tx - bw if anc == 'end' else tx - bw / 2
@@ -226,7 +228,7 @@ def place_block(boxes, lines, X, Y, r, prefer=('right', 'left', 'below', 'above'
     return text_block(lines, tx, ty, anc)
 
 
-def callout_block(boxes, lines, X, Y, r, lead):
+def callout_block(boxes, lines, X, Y, r, lead, layer='named'):
     """Put a label block off to the side of its marker, joined to it by a light leader line.
     Tries rings further and further out and takes the nearest free spot. Returns svg (the line goes into lead)."""
     lines = [(t, round(sz * LS), w, c) for t, sz, w, c in lines]
@@ -253,9 +255,14 @@ def callout_block(boxes, lines, X, Y, r, lead):
     ey = min(max(Y, b[1]), b[3]) if b[0] - 4 <= X <= b[2] + 4 else fy
     d = math.hypot(ex - X, ey - Y) or 1
     sx, sy = X + (ex - X) / d * (r + 2), Y + (ey - Y) / d * (r + 2)
-    lead.append(f'<path d="M{sx:.1f},{sy:.1f}L{ex:.1f},{ey:.1f}" stroke="#5a4e42" stroke-width="1.3" stroke-opacity=".5" fill="none"/>'
-                f'<circle cx="{ex:.1f}" cy="{ey:.1f}" r="1.8" fill="#5a4e42" fill-opacity=".5"/>')
+    lead.append(lay(layer, f'<path d="M{sx:.1f},{sy:.1f}L{ex:.1f},{ey:.1f}" stroke="#5a4e42" stroke-width="1.3" stroke-opacity=".5" fill="none"/>'
+                f'<circle cx="{ex:.1f}" cy="{ey:.1f}" r="1.8" fill="#5a4e42" fill-opacity=".5"/>'))
     return text_block(lines, tx, ty, anc)
+
+
+def lay(name, svg):
+    """Wrap svg in a layer group the viewer can switch on and off (class L-<name>)."""
+    return f'<g class="L-{name}">{svg}</g>' if svg else ''
 
 
 # ---------------------------------------------------------------- symbols
@@ -398,7 +405,7 @@ def render_topo(site, m, out_dir):
     # ---- symbols and labels
     boxes = Boxes(W, H)
     sym, txt, lead = [], [], []
-    callouts, beside = [], []   # labels placed after the place names: mobs on leader lines, the rest beside their marker
+    callouts, beside, named_lab = [], [], []   # labels placed after the place names: mobs on leader lines, the rest beside their marker
     zm = R.ZMETA.get(m['id'], {})
     cap = R.zone_cap(zm, z.markers)
     places = [lb for k, lb, _, _ in items if k == 'lb' and lb.get('kind') in ('district', 'building', 'region')
@@ -420,6 +427,39 @@ def render_topo(site, m, out_dir):
     for k, it, u, v in items:
         pos[id(it)] = S(u, v)
 
+    # mob areas (where a kind of mob roams) and known patrol paths, from the markers' drawn shapes
+    shapes = []
+    for mk in z.markers:
+        sh = mk.get('shape') or {}
+        pts = [S(*to_plan(q[0], q[1])) for q in sh.get('points') or [] if isinstance(q, (list, tuple)) and len(q) >= 2]
+        if not pts:
+            continue
+        grp = R.CAT2GROUP.get(mk.get('category'))
+        col = {'camp': C['camp'], 'named': C['out'] if is_out(mk) else C['named'], 'npc': C['npc'], 'service': C['service']}.get(grp, '#6b5a48')
+        if sh.get('kind') == 'area':
+            if sh.get('form') == 'circle' and sh.get('r'):
+                u0, v0 = to_plan(*sh['points'][0][:2])
+                rr = math.hypot(*np.subtract(S(u0 + sh['r'], v0), S(u0, v0)))
+                el = f'<circle cx="{pts[0][0]:.1f}" cy="{pts[0][1]:.1f}" r="{rr:.1f}"'
+            elif len(pts) >= 3:
+                el = '<path d="M' + 'L'.join(f'{x:.1f},{y:.1f}' for x, y in pts) + 'Z"'
+            else:
+                continue
+            shapes.append(('areas', el + f' fill="{col}" fill-opacity=".13" stroke="{col}" stroke-width="2.2" stroke-opacity=".7" stroke-dasharray="9 6"/>', mk, pts))
+        elif sh.get('kind') == 'path' and len(pts) >= 2:
+            ps = pts + [pts[0]] if sh.get('loop') else pts
+            d = 'M' + 'L'.join(f'{x:.1f},{y:.1f}' for x, y in ps)
+            arrows = ''
+            for (ax, ay), (bx, by) in zip(ps, ps[1:]):     # a small chevron mid-leg shows which way it walks
+                if math.hypot(bx - ax, by - ay) < 60:
+                    continue
+                ang = math.degrees(math.atan2(by - ay, bx - ax))
+                arrows += (f'<path transform="translate({(ax + bx) / 2:.1f},{(ay + by) / 2:.1f}) rotate({ang:.0f})" d="M-5,-6L4,0L-5,6" '
+                           f'fill="none" stroke="{col}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>')
+            shapes.append(('paths', f'<path d="{d}" fill="none" stroke="#fff" stroke-width="6" stroke-opacity=".55" stroke-linecap="round" stroke-linejoin="round"/>'
+                                    f'<path d="{d}" fill="none" stroke="{col}" stroke-width="3.2" stroke-dasharray="1 8" stroke-linecap="round" stroke-linejoin="round"/>'
+                                    + arrows, mk, pts))
+
     # foul water (a putrid oasis, a swamp, a bog) is drawn green: every pool within 220 m of a place with such a name
     foul_d = ''
     lakes, nl = ndi.label(cls == WATER)
@@ -438,6 +478,46 @@ def render_topo(site, m, out_dir):
 
     # exits first: they matter most for finding your way
     exits = [(it, *pos[id(it)]) for k, it, _, _ in items if (k == 'lb' and it.get('kind') == 'exit') or (k == 'mk' and it.get('toMap'))]
+    # walking routes from the middle of the zone to every zone line, worked out on the walk grid, so the way out
+    # (a narrow valley, a pass between cliffs) is easy to follow
+    trails = []
+    if exits:
+        def cell_of(it):
+            k = tree.query((it['x'], it['y']))[1]
+            return int(g['col'][k] // nx), int(g['col'][k] % nx)
+        cost = np.full(cls_g.shape, np.inf)
+        cost[cls_g == LAND] = 1.0
+        cost[cls_g == SHALLOW] = 4.0
+        cost[cls_g == WATER] = 12.0           # only swims where there is no way round
+        hubs = [it for k, it, _, _ in items if k == 'mk' and portal_kind(it) and 'x' in it]
+        if hubs:
+            hub = cell_of(hubs[0])
+        else:
+            rr, cc = np.nonzero(cls_g == LAND)
+            j = np.argmin((rr - rr.mean()) ** 2 + (cc - cc.mean()) ** 2)
+            hub = int(rr[j]), int(cc[j])
+        mcp = skgraph.MCP_Geometric(cost)
+        acc, _ = mcp.find_costs([hub])
+        drawn = set()
+        for it, _, _ in sorted(exits, key=lambda e: e[1]):
+            if 'x' not in it:
+                continue
+            end = cell_of(it)
+            if not np.isfinite(acc[end]):
+                continue
+            path = mcp.traceback(end)        # hub ... exit
+            i0 = max((i for i, q in enumerate(path) if q in drawn), default=0)
+            drawn.update(path)
+            seg = path[i0:]
+            if len(seg) < 8:
+                continue
+            pts = [S(*pl.fwd((c + .5) * cell + x0g, (r + .5) * cell + z0g)) for r, c in seg]
+            q = list(LineString(pts).simplify(2.5).coords)
+            for _ in range(3):                 # round the grid's corners off (Chaikin), keeping both ends
+                q = [q[0]] + [p_ for a_, b_ in zip(q, q[1:]) for p_ in ((a_[0] * .75 + b_[0] * .25, a_[1] * .75 + b_[1] * .25),
+                                                                       (a_[0] * .25 + b_[0] * .75, a_[1] * .25 + b_[1] * .75))] + [q[-1]]
+            trails.append('M' + 'L'.join(f'{x:.1f},{y:.1f}' for x, y in q))
+
     seen = []
     for it, X, Y in exits:
         name, tele = R.exit_label(it)
@@ -447,10 +527,10 @@ def render_topo(site, m, out_dir):
         seen.append((dest, X, Y))
         X, Y = min(max(X, 22), W - 22), min(max(Y, 22), H - 22)
         glyph = '★' if tele else ARROW.get(it.get('arrow') or it.get('direction') or '', '→')
-        sym.append(sym_disc(X, Y, C['exit'], 13, glyph, 15))
+        sym.append(lay('exits', sym_disc(X, Y, C['exit'], 13, glyph, 15)))
         boxes.add((X - 15, Y - 15, X + 15, Y + 15))
         side = ('left', 'below', 'above', 'right') if X > W * .8 else ('right', 'below', 'above', 'left')
-        txt.append(place_block(boxes, [(dest, 17, 'Bold', C['ink']), ('zone line', 12, 'Regular', C['sub'])], X, Y, 14, side))
+        txt.append(lay('exits', place_block(boxes, [(dest, 17, 'Bold', C['ink']), ('zone line', 12, 'Regular', C['sub'])], X, Y, 14, side)))
 
     # portals and Exodus spots
     done_p = []
@@ -465,9 +545,9 @@ def render_topo(site, m, out_dir):
             continue
         done_p.append((pk, X, Y))
         colr, letter, label = R.PORTAL[pk]
-        sym.append(sym_disc(X, Y, colr, 13, letter, 14, ring=True))
+        sym.append(lay('exits', sym_disc(X, Y, colr, 13, letter, 14, ring=True)))
         boxes.add((X - 19, Y - 19, X + 19, Y + 19))
-        txt.append(place_block(boxes, [(label.replace('&amp;', '&'), 15, 'Bold', colr)], X, Y, 18))
+        txt.append(lay('exits', place_block(boxes, [(label.replace('&amp;', '&'), 15, 'Bold', colr)], X, Y, 18)))
 
     # camps, with the named mobs that belong to them listed underneath (no lookup in a legend needed)
     mks = [(it, *pos[id(it)]) for k, it, _, _ in items if k == 'mk' and not portal_kind(it) and not it.get('toMap')]
@@ -492,25 +572,24 @@ def render_topo(site, m, out_dir):
 
     for c, X, Y in camps:                  # small markers for named mobs that sit inside a camp
         for it, mx, my in members[id(c)]:
-            sym.append(sym_diamond(mx, my, C['out'] if is_out(it) else C['named'], 5, bool(it.get('approximate'))))
-            boxes.add((mx - 5, my - 5, mx + 5, my + 5))
+            sym.append(lay('named', sym_diamond(mx, my, C['out'] if is_out(it) else C['named'], 7, bool(it.get('approximate')))))
+            boxes.add((mx - 8, my - 8, mx + 8, my + 8))
     for c, X, Y in camps:
-        sym.append(sym_triangle(X, Y, C['camp']))
+        sym.append(lay('camps', sym_triangle(X, Y, C['camp'])))
         boxes.add((X - 11, Y - 11, X + 11, Y + 8))
     for c, X, Y in camps:
-        lines = [(c['name'], 17, 'Bold', C['ink'])]
-        for it, _, _ in sorted(members[id(c)], key=lambda t: -(R.lvrange(t[0]) or (0, 0))[1]):
+        callouts.append(([(c['name'], 17, 'Bold', C['ink'])], X, Y, 12, 'camps'))
+        for it, mx, my in members[id(c)]:      # every named mob is named at its own spawn spot
             o = is_out(it)
-            lines.append((it['name'] + (' !' if o else ''), 14, 'SemiBold' if o else 'Regular', C['out'] if o else C['sub']))
-        callouts.append((lines, X, Y, 12))
+            named_lab.append(([(it['name'], 14, 'SemiBold', C['out'] if o else C['named'])], mx, my, 8))
 
     for it, X, Y in loose:
         o = is_out(it)
-        sym.append(sym_diamond(X, Y, C['out'] if o else C['named'], 8, bool(it.get('approximate'))))
+        sym.append(lay('named', sym_diamond(X, Y, C['out'] if o else C['named'], 8, bool(it.get('approximate')))))
         boxes.add((X - 9, Y - 9, X + 9, Y + 9))
     for it, X, Y in loose:
         o = is_out(it)
-        callouts.append(([(it['name'] + (' !' if o else ''), 15, 'Bold', C['out'] if o else C['named'])], X, Y, 9))
+        named_lab.append(([(it['name'], 15, 'Bold', C['out'] if o else C['named'])], X, Y, 9))
 
     # NPCs, services and the rest
     for it, X, Y in mks:
@@ -519,18 +598,18 @@ def render_topo(site, m, out_dir):
             continue
         cat = it.get('category') or ''
         if grp == 'npc':
-            sym.append(sym_square(X, Y, C['npc'])); lines = [(it['name'], 14, 'SemiBold', C['npc']), (cat.lower(), 12, 'Regular', C['sub'])]
+            sym.append(lay('npcs', sym_square(X, Y, C['npc']))); lines = [(it['name'], 14, 'SemiBold', C['npc']), (cat.lower(), 12, 'Regular', C['sub'])]
         elif grp == 'service':
-            sym.append(sym_square(X, Y, C['service'], 6))
+            sym.append(lay('npcs', sym_square(X, Y, C['service'], 6)))
             nm = it['name'] if it['name'].lower() != cat.lower() else cat
             lines = [(nm, 13, 'SemiBold', C['service'])] + ([(cat.lower(), 11, 'Regular', C['sub'])] if nm != cat else [])
         elif cat in R.TRAVEL:
             letter = z.letter.get(it.get('id'), '')
             tele = cat == 'Teleporter'
-            sym.append(sym_disc(X, Y, R.TELE_COL if tele else C['travel'], 9, '★' if tele else (letter or '↕'), 11))
+            sym.append(lay('npcs', sym_disc(X, Y, R.TELE_COL if tele else C['travel'], 9, '★' if tele else (letter or '↕'), 11)))
             lines = [(R.tele_label(it) if tele else it['name'], 13, 'SemiBold', R.TELE_COL if tele else C['ink'])]
         else:
-            sym.append(sym_square(X, Y, '#6b6b6b', 6)); lines = [(it['name'], 13, 'SemiBold', '#555')]
+            sym.append(lay('npcs', sym_square(X, Y, '#6b6b6b', 6))); lines = [(it['name'], 13, 'SemiBold', '#555')]
         boxes.add((X - 8, Y - 8, X + 8, Y + 8))
         beside.append((lines, X, Y, 8))
 
@@ -554,12 +633,19 @@ def render_topo(site, m, out_dir):
             ok = (0, (X - bw / 2, Y - size, X + bw / 2, Y + 4))
         dy, b = ok
         boxes.add(b)
-        txt.append(f'<text class="halo" x="{X:.0f}" y="{Y + dy:.0f}" {tattr(size, w)} text-anchor="middle" '
-                   f'fill="{C["label"]}" letter-spacing=".3">{escape(nm)}</text>')
+        txt.append('<g class="L-places">' + f'<text class="halo" x="{X:.0f}" y="{Y + dy:.0f}" {tattr(size, w)} text-anchor="middle" '
+                   f'fill="{C["label"]}" letter-spacing=".3">{escape(nm)}</text></g>')
     for lines, X, Y, r in beside:
-        txt.append(place_block(boxes, lines, X, Y, r))
-    for lines, X, Y, r in sorted(callouts, key=lambda c: -len(c[0])):   # biggest blocks first, while there is room
-        txt.append(callout_block(boxes, lines, X, Y, r, lead))
+        txt.append(lay('npcs', place_block(boxes, lines, X, Y, r)))
+    late = []
+    for lines, X, Y, r in named_lab:       # named mobs: right beside the spawn spot if there is room
+        b = place_block(boxes, lines, X, Y, r, force=False)
+        if b:
+            txt.append(lay('named', b))
+        else:
+            late.append((lines, X, Y, r, 'named'))
+    for lines, X, Y, r, layer in callouts + late:   # camps, and the named mobs that had no room: off to the side on a leader line
+        txt.append(lay(layer, callout_block(boxes, lines, X, Y, r, lead, layer)))
 
     # the mob list for the key: every camp (with its named mobs) and lone named mob, with levels
     mob_list = []
@@ -615,10 +701,10 @@ def render_topo(site, m, out_dir):
                                     f'<text x="{x:.0f}" y="{H + 22}" {tattr(16, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">{t}</text>')
 
     # ---- key along the bottom
-    key_items = [('tri', C['camp'], 'Mob camp, with the named mobs found there'), ('dia', C['named'], 'Named mob'),
-                 ('dot', C['named'], 'Named mob in a camp (listed under the camp)'),
-                 ('dia', C['out'], 'Well above the zone’s level (!)'), ('sq', C['npc'], 'NPC / vendor'),
-                 ('sq', C['service'], 'Service (fishing, respawn point...)'), ('exit', C['exit'], 'Zone line'),
+    key_items = [('tri', C['camp'], 'Mob camp'), ('dia', C['named'], 'Named mob, at its spawn spot'),
+                 ('dia', C['out'], 'Named mob well above the zone’s level'), ('sq', C['npc'], 'NPC / vendor'),
+                 ('sq', C['service'], 'Service (fishing, respawn point...)'), ('exit', C['exit'], 'Zone line'), ('trail', C['trail'], 'Walking route to each zone line'),
+                 ('area', C['camp'], 'Where a kind of mob roams'), ('path', C['named'], 'Known patrol path of a named mob or NPC'),
                  ('port', R.PORTAL['wizard'][0], 'Portal or Exodus spot'),
                  ('water', C['water'], 'Water (swimmable)'), ('shallow', C['shallow'], 'Shallow water (wade)'), ('foul', C['foul'], 'Foul water (putrid, swamp)'),
                  ('rock', '', 'Cliffs and ground nobody can reach'), ('cont', '', f'Contours every {CI} m, labelled every {INDEX} m')]
@@ -658,6 +744,9 @@ def render_topo(site, m, out_dir):
                 'foul': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["foul"]}" stroke="{C["water_line"]}"/>',
                 'shallow': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["shallow"]}"/>',
                 'rock': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["rock"]}" stroke="{C["cliff"]}" stroke-width="1.6"/>',
+                'trail': f'<path d="M{x - 14},{y}H{x + 14}" stroke="{colr}" stroke-width="3" stroke-dasharray="7 4"/>',
+                'area': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" rx="5" fill="{colr}" fill-opacity=".13" stroke="{colr}" stroke-width="1.8" stroke-dasharray="5 3"/>',
+                'path': f'<path d="M{x - 14},{y}H{x + 14}" stroke="{colr}" stroke-width="3" stroke-dasharray="1 6" stroke-linecap="round"/>',
                 'cont': f'<path d="M{x - 14},{y + 4}Q{x},{y - 10} {x + 14},{y + 4}" fill="none" stroke="{C["index"]}" stroke-width=".9" stroke-opacity=".55"/>'
                         f'<path d="M{x - 14},{y + 9}Q{x},{y - 4} {x + 14},{y + 9}" fill="none" stroke="{C["contour"]}" stroke-width=".5" stroke-opacity=".3"/>'}[kind]
 
@@ -702,14 +791,20 @@ def render_topo(site, m, out_dir):
     a(f'<image href="{tint_href}" width="{W}" height="{H}" preserveAspectRatio="none"/>')
     if rock_d:
         a(f'<path d="{rock_d}" fill="{C["rock"]}" fill-rule="evenodd"/>')
-    a(f'<path d="{"".join(minor)}" fill="none" stroke="{C["contour"]}" stroke-width=".5" stroke-opacity=".3" stroke-linejoin="round"/>')
-    a(f'<path d="{"".join(major)}" fill="none" stroke="{C["index"]}" stroke-width=".9" stroke-opacity=".55" stroke-linejoin="round"/>')
+    a(lay('contours', f'<path d="{"".join(minor)}" fill="none" stroke="{C["contour"]}" stroke-width=".5" stroke-opacity=".3" stroke-linejoin="round"/>'
+                      f'<path d="{"".join(major)}" fill="none" stroke="{C["index"]}" stroke-width=".9" stroke-opacity=".55" stroke-linejoin="round"/>'))
     if rock_d:
         a(f'<path d="{rock_d}" fill="none" stroke="{C["cliff"]}" stroke-width="2.4" stroke-linejoin="round"/>')
     if land_d:                             # the coastline, and lake shores
         a(f'<path d="{land_d}" fill="none" stroke="{C["water_line"]}" stroke-width="1.2" stroke-linejoin="round"/>')
-    a(f'<path d="{"".join(grid_lines)}" stroke="{C["grid"]}" stroke-width=".7" fill="none" opacity=".28"/>')
-    a(''.join(clab))
+    a(lay('grid', f'<path d="{"".join(grid_lines)}" stroke="{C["grid"]}" stroke-width=".7" fill="none" opacity=".28"/>'))
+    a(lay('contours', ''.join(clab)))
+    if trails:
+        d = ''.join(trails)
+        a(lay('trails', f'<path d="{d}" fill="none" stroke="#fff" stroke-width="7" stroke-opacity=".6" stroke-linecap="round" stroke-linejoin="round"/>'
+                        f'<path d="{d}" fill="none" stroke="{C["trail"]}" stroke-width="3" stroke-dasharray="12 7" stroke-linecap="round" stroke-linejoin="round"/>'))
+    a(''.join(lay(k, el) for k, el, _, _ in shapes if k == 'areas'))
+    a(''.join(lay(k, el) for k, el, _, _ in shapes if k == 'paths'))
     a(''.join(lead))
     a(''.join(sym))
     a(''.join(txt))
@@ -756,7 +851,7 @@ def render_topo(site, m, out_dir):
                 ind = 30 if kind == 'member' else 0
                 a(sym_diamond(mx + ind, my - 6, C['out'] if bad else C['named'], 6 if kind == 'named' else 4))
                 a(f'<text x="{mx + ind + 14:.0f}" y="{my:.0f}" {tattr(17, "SemiBold" if kind == "named" else "Regular")} fill="{col}">'
-                  f'{escape(nm)}' + (' !' if bad else '') + (f'<tspan fill="{C["sub"]}" font-weight="400">  {escape(lv)}</tspan>' if lv else '') + '</text>')
+                  f'{escape(nm)}' + (f'<tspan fill="{C["sub"]}" font-weight="400">  {escape(lv)}</tspan>' if lv else '') + '</text>')
     att = m.get('attribution') or {}
     credit = R.footer_credit().replace('traced from', 'from')
     if att.get('text'):
