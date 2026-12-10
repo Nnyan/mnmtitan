@@ -15,7 +15,7 @@ from html import escape
 import numpy as np
 from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
-from skimage import measure
+from skimage import measure, morphology
 from shapely.geometry import LineString
 from PIL import Image, ImageFont
 
@@ -32,11 +32,15 @@ MARGIN = 64             # frame around the map (grid labels)
 TOP = 132               # title block
 FAMILY = "Inter, 'Segoe UI', Helvetica, Arial, sans-serif"
 
-C = dict(paper='#ffffff', land='#f7f5f0', ink='#24201b', label='#2b2620', sub='#5a4e42',
-         contour='#c4a481', index='#94643a', cliff='#7d4e27', rock='#efe8dc', hatch='#b8a487',
-         water='#bcd5ec', shallow='#d9e8f5', water_line='#5f8fbf', grid='#3e63ad', gridtxt='#2c4c8c',
+C = dict(paper='#ffffff', land='#f0dcae', ink='#24201b', label='#2b2620', sub='#5a4e42',
+         contour='#8a6a48', index='#7a5634', cliff='#8b5a30', rock='#ebe7e1', hatch='#c3b9ab',
+         water='#8ec2e4', shallow='#bfe0f2', water_line='#4a86b8', grid='#3e63ad', gridtxt='#2c4c8c',
          camp='#c0392b', named='#7d3c98', npc='#2e5f9e', service='#2e7d4f', exit='#d06a00', out='#b03a2e',
          travel='#24201b', halo='#fbfaf7')
+# ground colours by height (low to high), per kind of land; a zone not listed uses 'temperate'
+BIOME = {'vale-of-zintar': 'desert', 'glass-flats': 'desert', 'shaded-dunes': 'desert'}
+TINTS = {'desert': [(0, (247, 237, 211)), (.35, (241, 221, 174)), (.68, (229, 196, 139)), (1, (205, 157, 100))],
+         'temperate': [(0, (230, 240, 211)), (.4, (209, 228, 180)), (.72, (226, 214, 166)), (1, (204, 176, 130))]}
 WEIGHT = {'Regular': ('400', 'normal'), 'SemiBold': ('600', 'normal'), 'Bold': ('700', 'normal'), 'Italic': ('400', 'italic')}
 
 _F = {}
@@ -301,37 +305,49 @@ def render_topo(site, m, out_dir):
     cls = ndi.map_coordinates(cls_g, [gr, gc], order=0, mode='nearest')
     hs = ndi.map_coordinates(Hf, [gr, gc], order=1, mode='nearest').astype(np.float32)
     del gr, gc
-    hs = ndi.gaussian_filter(hs, 1.3)
-    land = cls == LAND
-    rock = cls == ROCK
+    rock = morphology.remove_small_objects(cls == ROCK, max_size=150)   # stray specks only clutter open ground
+    land = (cls == LAND) | ((cls == ROCK) & ~rock)
     ground_m = land | rock
+    # shallow water only as a beach fringe; further out (where the walk data's rectangular shelf ends) it is just sea
+    near_shore = ndi.distance_transform_edt(~land) < 45 * PX_PER_M
+    shallow = (cls == SHALLOW) & near_shore
 
-    # ---- hillshade (light from the north-west), only on known ground
-    gy, gx = np.gradient(hs, 1 / PX_PER_M)
-    slope = np.arctan(np.hypot(gx, gy) * 1.6)
+    # ---- ground colour: a soft wash by height, lightly shaded from the north-west, on reachable ground
+    ht = ndi.gaussian_filter(hs, 2.0)
+    lo, hi = (float(v) for v in np.percentile(ht[land], [2, 98])) if land.any() else (0.0, 1.0)
+    t = np.clip((ht - lo) / max(hi - lo, 1), 0, 1)
+    stops = TINTS[BIOME.get(m['id'], 'temperate')]
+    rgb = np.zeros((H, W, 3), np.float32)
+    for (t0, c0), (t1, c1) in zip(stops, stops[1:]):
+        k = ((t >= t0) & (t <= t1))[..., None]
+        f = ((t - t0) / (t1 - t0))[..., None]
+        rgb = np.where(k, np.array(c0, np.float32) * (1 - f) + np.array(c1, np.float32) * f, rgb)
+    gy, gx = np.gradient(ht, 1 / PX_PER_M)
+    slope = np.arctan(np.hypot(gx, gy))
     aspect = np.arctan2(-gx, gy)
-    az, alt = math.radians(315), math.radians(45)
+    az, alt = math.radians(315), math.radians(50)
     shade = np.sin(alt) * np.cos(slope) + np.cos(alt) * np.sin(slope) * np.cos(az - aspect)
-    dark = np.clip((0.86 - shade) * 0.55, 0, 0.32) * land
-    light = np.clip((shade - 0.93) * 2.5, 0, 0.25) * land
-    rgba = np.zeros((H, W, 4), np.uint8)
-    rgba[..., :3] = np.where((dark > 0)[..., None], np.array([92, 70, 48], np.uint8), np.array([255, 255, 255], np.uint8))
-    rgba[..., 3] = (np.maximum(dark, light) * 255).astype(np.uint8)
-    img = Image.fromarray(rgba, 'RGBA').resize((max(1, W // 2), max(1, H // 2)), Image.BILINEAR)
+    rgb *= np.clip(0.9 + 0.16 * (shade - np.sin(alt)), 0.84, 1.04)[..., None]
+    alpha = ndi.binary_erosion(land, iterations=1).astype(np.uint8) * 255
+    img = Image.fromarray(np.dstack([np.clip(rgb, 0, 255).astype(np.uint8), alpha]), 'RGBA')
+    img = img.resize((max(1, W // 2), max(1, H // 2)), Image.BILINEAR)
     buf = io.BytesIO(); img.save(buf, 'PNG', optimize=True)
-    shade_href = 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()
+    tint_href = 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()
+    del rgb, gy, gx, slope, aspect, shade
 
-    # ---- contours on walkable ground
-    cmask = ndi.binary_erosion(land, iterations=1)
-    lo, hi = float(np.nanmin(hs[land])), float(np.nanmax(hs[land]))
+    # ---- contours: from a smoothed surface, so small bumps don't turn into rings, and only the ones that read
+    hc = ndi.gaussian_filter(hs, 3.2)
+    cmask = ndi.binary_erosion(land, iterations=2)
+    lo, hi = float(np.nanmin(hc[land])), float(np.nanmax(hc[land]))
     minor, major, index_lines = [], [], []
     for lv in np.arange(math.ceil(lo / CI) * CI, hi, CI):
-        for c in measure.find_contours(hs, lv, mask=cmask):
+        for c in measure.find_contours(hc, lv, mask=cmask):
             if len(c) < 8:
                 continue
-            ls = LineString(c[:, ::-1]).simplify(0.55)
+            ls = LineString(c[:, ::-1]).simplify(0.9)
             pts = list(ls.coords)
-            if len(pts) < 2 or ls.length < 14:
+            closed = math.dist(pts[0], pts[-1]) < 2
+            if len(pts) < 2 or ls.length < (90 if closed else 40):
                 continue
             if lv % INDEX == 0:
                 major.append(line_path(pts)); index_lines.append((lv, ls))
@@ -340,8 +356,7 @@ def render_topo(site, m, out_dir):
 
     land_d = mask_path(ground_m)
     rock_d = mask_path(rock, 1.4, 0.8, 14)
-    shallow_d = mask_path(cls == SHALLOW, 1.2, 0.7, 14)
-    wetline_d = mask_path(cls >= SHALLOW, 1.2, 0.7, 14)
+    shallow_d = mask_path(shallow, 1.2, 0.7, 14)
 
     # ---- symbols and labels
     boxes = Boxes(W, H)
@@ -498,7 +513,7 @@ def render_topo(site, m, out_dir):
     for lv, ls in sorted(index_lines, key=lambda t: -t[1].length):
         if ls.length < 160:
             continue
-        n_lab = max(1, int(ls.length // 700))
+        n_lab = max(1, int(ls.length // 1100))
         for k in range(n_lab):
             d = ls.length * (k + .5) / n_lab
             p = ls.interpolate(d); q = ls.interpolate(min(ls.length, d + 6)); q0 = ls.interpolate(max(0, d - 6))
@@ -557,10 +572,10 @@ def render_topo(site, m, out_dir):
                 'sq': sym_square(x, y, colr, 7), 'exit': sym_disc(x, y, colr, 10, '→', 12),
                 'port': sym_disc(x, y, colr, 9, 'W', 10, ring=True),
                 'water': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["water"]}" stroke="{C["water_line"]}"/>',
-                'shallow': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["shallow"]}" stroke="{C["water_line"]}" stroke-dasharray="3 2"/>',
+                'shallow': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["shallow"]}"/>',
                 'rock': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["rock"]}"/><rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="url(#xh)" stroke="{C["cliff"]}" stroke-width="1.6"/>',
-                'cont': f'<path d="M{x - 14},{y + 4}Q{x},{y - 10} {x + 14},{y + 4}" fill="none" stroke="{C["index"]}" stroke-width="1.3"/>'
-                        f'<path d="M{x - 14},{y + 9}Q{x},{y - 4} {x + 14},{y + 9}" fill="none" stroke="{C["contour"]}" stroke-width=".6"/>'}[kind]
+                'cont': f'<path d="M{x - 14},{y + 4}Q{x},{y - 10} {x + 14},{y + 4}" fill="none" stroke="{C["index"]}" stroke-width=".9" stroke-opacity=".55"/>'
+                        f'<path d="M{x - 14},{y + 9}Q{x},{y - 4} {x + 14},{y + 9}" fill="none" stroke="{C["contour"]}" stroke-width=".5" stroke-opacity=".3"/>'}[kind]
 
     # ---- assemble
     o = []
@@ -569,6 +584,7 @@ def render_topo(site, m, out_dir):
     a(f'<style>{fonts_css()} .halo{{paint-order:stroke;stroke:{C["halo"]};stroke-width:3.2px;stroke-linejoin:round}}</style>')
     a('<defs><pattern id="xh" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
       f'<path d="M0,0V9M0,0H9" stroke="{C["hatch"]}" stroke-width=".9" fill="none"/></pattern>'
+      '<filter id="soft" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="4"/></filter>'
       f'<clipPath id="mapclip"><rect width="{W}" height="{H}"/></clipPath></defs>')
     a(f'<rect width="100%" height="100%" fill="{C["paper"]}"/>')
 
@@ -593,21 +609,20 @@ def render_topo(site, m, out_dir):
     a(f'<g transform="translate({MARGIN},{TOP + MARGIN})">')
     a(f'<g clip-path="url(#mapclip)">')
     a(f'<rect width="{W}" height="{H}" fill="{C["water"]}"/>')
+    if shallow_d:                          # soft-edged, so there is no hard line out in the water
+        a(f'<path d="{shallow_d}" fill="{C["shallow"]}" fill-rule="evenodd" filter="url(#soft)"/>')
     if land_d:
         a(f'<path d="{land_d}" fill="{C["land"]}" fill-rule="evenodd"/>')
+    a(f'<image href="{tint_href}" width="{W}" height="{H}" preserveAspectRatio="none"/>')
     if rock_d:
         a(f'<path d="{rock_d}" fill="{C["rock"]}" fill-rule="evenodd"/><path d="{rock_d}" fill="url(#xh)" fill-rule="evenodd"/>')
-    if shallow_d:
-        a(f'<path d="{shallow_d}" fill="{C["shallow"]}" fill-rule="evenodd"/>')
-        a(f'<path d="{shallow_d}" fill="none" stroke="{C["water_line"]}" stroke-width=".7" stroke-dasharray="4 3" opacity=".7"/>')
-    a(f'<image href="{shade_href}" width="{W}" height="{H}" preserveAspectRatio="none"/>')
-    a(f'<path d="{"".join(minor)}" fill="none" stroke="{C["contour"]}" stroke-width=".55" stroke-linejoin="round"/>')
-    a(f'<path d="{"".join(major)}" fill="none" stroke="{C["index"]}" stroke-width="1.15" stroke-linejoin="round"/>')
+    a(f'<path d="{"".join(minor)}" fill="none" stroke="{C["contour"]}" stroke-width=".5" stroke-opacity=".3" stroke-linejoin="round"/>')
+    a(f'<path d="{"".join(major)}" fill="none" stroke="{C["index"]}" stroke-width=".9" stroke-opacity=".55" stroke-linejoin="round"/>')
     if rock_d:
         a(f'<path d="{rock_d}" fill="none" stroke="{C["cliff"]}" stroke-width="2.4" stroke-linejoin="round"/>')
-    if wetline_d:
-        a(f'<path d="{wetline_d}" fill="none" stroke="{C["water_line"]}" stroke-width="1.3" stroke-linejoin="round"/>')
-    a(f'<path d="{"".join(grid_lines)}" stroke="{C["grid"]}" stroke-width=".8" fill="none" opacity=".45"/>')
+    if land_d:                             # the coastline, and lake shores
+        a(f'<path d="{land_d}" fill="none" stroke="{C["water_line"]}" stroke-width="1.2" stroke-linejoin="round"/>')
+    a(f'<path d="{"".join(grid_lines)}" stroke="{C["grid"]}" stroke-width=".7" fill="none" opacity=".28"/>')
     a(''.join(clab))
     a(''.join(sym))
     a(''.join(txt))
