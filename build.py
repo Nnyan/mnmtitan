@@ -224,7 +224,8 @@ def build(a, cfg):
     (OUT / 'fonts').mkdir(exist_ok=True)
     for f in (ROOT / 'fonts').glob('*.sub.woff2'):
         shutil.copy(f, OUT / 'fonts' / f.name)
-    shutil.copy(ROOT / 'fonts' / 'OFL-Kalam.txt', OUT / 'fonts')
+    for lic in ('OFL-Kalam.txt', 'OFL-Inter.txt'):
+        shutil.copy(ROOT / 'fonts' / lic, OUT / 'fonts')
     if not getattr(a, 'fetched', False):
         sources.fetch_markers(offline=a.offline, log=say)
     py('zones_meta.py', SRC, OUT)

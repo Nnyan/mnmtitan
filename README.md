@@ -90,23 +90,29 @@ You can also skip the server and just open `out/index.html` straight from disk.
 
 ## Browsing
 
-`out/index.html` lists every zone with its recommended level, mob levels, portal types and connections. Each
-zone page shows the map as SVG, so it stays sharp at any zoom: scroll to zoom, drag to pan, double-click to fit,
-and use the floor tabs for multi-level dungeons. `overview.html` is the zone-connection map.
+`out/index.html` opens on the zone connection map: click any zone to open its map. The **Zones** menu in the
+header lists every zone by type (cities, outdoor zones, dungeons) with its recommended level, and filters as you
+type.
+
+Each zone page shows the map as SVG, so it stays sharp at any zoom. The map fills the window and resizes with it.
+Scroll, pinch or double-click to zoom towards the pointer (shift-double-click zooms out), drag to pan, and use
+**+**, **−** and **Fit** (or the `+`, `-` and `0` keys). Floor tabs switch levels in multi-level dungeons. The
+legend is a normal section below the map, so zooming the map leaves it alone: click any entry to find it on the
+map. **Download** has the PNG, the full SVG sheet, the PDFs (when built) and Print.
 
 ### Layers
 
-Each zone page has a **☰ Layers** panel, so you can switch off what you don't need. The layers are place names,
-camps, camp levels, named mobs, named labels, outlier flags, hazards, NPCs and vendors, services, secrets,
-teleporters and stairs, exits, portals, grid, compass and legend. The panel also has presets:
+The **Layers** menu in the header switches off what you don't need: place names, camps, camp levels, named mobs,
+named labels, outlier flags, hazards, NPCs and vendors, services, secrets, teleporters and stairs, exits, portals,
+grid and compass. It also has presets:
 
 * **Clean**: terrain, exits and grid only.
 * **Hunting**: camps, named mobs, levels, outliers, portals and exits.
 * **Town**: places, NPCs, services and teleporters.
 * **All**: everything.
 
-Your choice is remembered from page to page, and the *print* button prints what you see. The ready-made PDFs
-always include every layer.
+Your choice is remembered from page to page, and Print prints what you see. The ready-made PDFs and PNGs always
+include every layer, and the legend.
 
 ### Search
 

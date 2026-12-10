@@ -36,7 +36,7 @@ C = dict(paper='#ffffff', land='#f0dcae', ink='#24201b', label='#2b2620', sub='#
          contour='#8a6a48', index='#7a5634', cliff='#8b5a30', rock='#ebe7e1', hatch='#c3b9ab',
          water='#8ec2e4', shallow='#bfe0f2', water_line='#4a86b8', grid='#3e63ad', gridtxt='#2c4c8c',
          camp='#c0392b', named='#7d3c98', npc='#2e5f9e', service='#2e7d4f', exit='#d06a00', out='#b03a2e',
-         travel='#24201b', halo='#fbfaf7')
+         travel='#24201b', halo='#fbfaf7', foul='#93cf9b')
 # ground colours by height (low to high), per kind of land; a zone not listed uses 'temperate'
 BIOME = {'vale-of-zintar': 'desert', 'glass-flats': 'desert', 'shaded-dunes': 'desert'}
 TINTS = {'desert': [(0, (247, 237, 211)), (.35, (241, 221, 174)), (.68, (229, 196, 139)), (1, (205, 157, 100))],
@@ -382,6 +382,22 @@ def render_topo(site, m, out_dir):
     for k, it, u, v in items:
         pos[id(it)] = S(u, v)
 
+    # foul water (a putrid oasis, a swamp, a bog) is drawn green: every pool within 220 m of a place with such a name
+    foul_d = ''
+    lakes, nl = ndi.label(cls == WATER)
+    if nl:
+        foul = set()
+        rad = 220 * PX_PER_M
+        for p_ in places:
+            if re.search(r'putrid|swamp|bog|marsh|mire|toxic|poison|blight|fetid|rotting|sludge', p_['name'], re.I):
+                X, Y = pos[id(p_)]
+                y0_, y1_ = int(max(0, Y - rad)), int(min(H, Y + rad)); x0_, x1_ = int(max(0, X - rad)), int(min(W, X + rad))
+                yy_, xx_ = np.ogrid[y0_:y1_, x0_:x1_]
+                disc = (yy_ - Y) ** 2 + (xx_ - X) ** 2 < rad ** 2
+                foul |= set(np.unique(lakes[y0_:y1_, x0_:x1_][disc]).tolist()) - {0}
+        if foul:
+            foul_d = mask_path(np.isin(lakes, list(foul)), 1.2, 0.7, 14)
+
     # exits first: they matter most for finding your way
     exits = [(it, *pos[id(it)]) for k, it, _, _ in items if (k == 'lb' and it.get('kind') == 'exit') or (k == 'mk' and it.get('toMap'))]
     seen = []
@@ -558,7 +574,7 @@ def render_topo(site, m, out_dir):
                  ('dia', C['out'], 'Well above the zone’s level (!)'), ('sq', C['npc'], 'NPC / vendor'),
                  ('sq', C['service'], 'Service (fishing, respawn point...)'), ('exit', C['exit'], 'Zone line'),
                  ('port', R.PORTAL['wizard'][0], 'Portal or Exodus spot'),
-                 ('water', C['water'], 'Water (swimmable)'), ('shallow', C['shallow'], 'Shallow water (wade)'),
+                 ('water', C['water'], 'Water (swimmable)'), ('shallow', C['shallow'], 'Shallow water (wade)'), ('foul', C['foul'], 'Foul water (putrid, swamp)'),
                  ('rock', '', 'Cliffs and ground nobody can reach'), ('cont', '', f'Contours every {CI} m, labelled every {INDEX} m')]
     KEY_COLS = 3
     colw = (W + 2 * MARGIN - 80) / KEY_COLS
@@ -572,6 +588,7 @@ def render_topo(site, m, out_dir):
                 'sq': sym_square(x, y, colr, 7), 'exit': sym_disc(x, y, colr, 10, '→', 12),
                 'port': sym_disc(x, y, colr, 9, 'W', 10, ring=True),
                 'water': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["water"]}" stroke="{C["water_line"]}"/>',
+                'foul': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["foul"]}" stroke="{C["water_line"]}"/>',
                 'shallow': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["shallow"]}"/>',
                 'rock': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["rock"]}"/><rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="url(#xh)" stroke="{C["cliff"]}" stroke-width="1.6"/>',
                 'cont': f'<path d="M{x - 14},{y + 4}Q{x},{y - 10} {x + 14},{y + 4}" fill="none" stroke="{C["index"]}" stroke-width=".9" stroke-opacity=".55"/>'
@@ -609,6 +626,8 @@ def render_topo(site, m, out_dir):
     a(f'<g transform="translate({MARGIN},{TOP + MARGIN})">')
     a(f'<g clip-path="url(#mapclip)">')
     a(f'<rect width="{W}" height="{H}" fill="{C["water"]}"/>')
+    if foul_d:
+        a(f'<path d="{foul_d}" fill="{C["foul"]}" fill-rule="evenodd"/>')
     if shallow_d:                          # soft-edged, so there is no hard line out in the water
         a(f'<path d="{shallow_d}" fill="{C["shallow"]}" fill-rule="evenodd" filter="url(#soft)"/>')
     if land_d:

@@ -67,7 +67,7 @@ _font_cache = {}
 def font(size, bold=False):
     k = (size, bold)
     if k not in _font_cache:
-        _font_cache[k] = ImageFont.truetype(str(FONTS / ('Kalam-Bold.ttf' if bold else 'Kalam-Regular.ttf')), size,
+        _font_cache[k] = ImageFont.truetype(str(FONTS / ('Inter-Bold.sub.otf' if bold else 'Inter-Regular.sub.otf')), size,
                                             layout_engine=ImageFont.Layout.BASIC)  # raqm fails on some Linux builds
     return _font_cache[k]
 
@@ -430,9 +430,10 @@ def render_level(z: Zone, lvl, out_dir: Path):
     out = []
     a = out.append
     fonts_css = ''.join(
-        f"@font-face{{font-family:'Kalam';font-weight:{wt};src:url(data:font/woff2;base64,"
+        f"@font-face{{font-family:'Inter';font-weight:{wt};font-style:{st};src:url(data:font/woff2;base64,"
         f"{base64.b64encode((FONTS / f).read_bytes()).decode()}) format('woff2');}}"
-        for f, wt in (('Kalam-Regular.sub.woff2', 400), ('Kalam-Bold.sub.woff2', 700)))
+        for f, wt, st in (('Inter-Regular.sub.woff2', 400, 'normal'), ('Inter-Bold.sub.woff2', 700, 'normal'),
+                          ('Inter-Italic.sub.woff2', 400, 'italic')))
 
     # legend: flows into extra columns rather than growing taller than the map
     map_h = H + MARGIN * 2
@@ -443,7 +444,7 @@ def render_level(z: Zone, lvl, out_dir: Path):
     full_h = HEADER_H + max(map_h, leg_h) + FOOT_H
 
     a(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {full_w} {full_h}" width="{full_w}" height="{full_h}" '
-      f'font-family="Kalam, \'Segoe Print\', cursive">')
+      f'font-family="Inter, \'Segoe UI\', Helvetica, Arial, sans-serif">')
     a(f'<style>{fonts_css} .halo{{paint-order:stroke;stroke:{PAL["paper"]};stroke-width:4px;stroke-linejoin:round}}</style>')
     a('<defs>')
     a('<filter id="paper"><feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="3" seed="2"/>'
@@ -756,7 +757,43 @@ def render_level(z: Zone, lvl, out_dir: Path):
         f['x'] = round(f['x'] + ox, 1); f['y'] = round(f['y'] + oy, 1)
     return dict(file=fn.name, zone=m['id'], title=m['title'], level=lid, level_title=sub,
                 camps=sum(1 for c in clusters if c['g'] == 'camp'), entries=len(clusters), w=full_w, h=full_h,
-                map_box=[ox, oy, W, H], finds=finds)
+                map_box=[ox, oy, W, H], crop=[0, HEADER_H, MARGIN * 2 + W, H + MARGIN * 2], finds=finds,
+                legend=legend_data(clusters, exits, z, gridref, portals, outliers, travel_legend, ox, oy))
+
+
+def legend_data(clusters, exits, z, gridref, portals, outliers, travel_legend, ox=0, oy=0):
+    """The legend as plain data, so the website can show it as a page section below the map."""
+    secs = []
+    if portals:
+        secs.append(dict(title='Portals & Exodus', kind='portal', items=[
+            dict(sym=PORTAL[p['kind']][1], color=PORTAL[p['kind']][0], name=PORTAL[p['kind']][2], ref=gridref(p['x'], p['y']),
+                 x=round(p['x'] + ox), y=round(p['y'] + oy), layer='portals')
+            for p in sorted(portals, key=lambda p: list(PORTAL).index(p['kind']))]))
+    rows, seen = [], set()
+    for e in exits:
+        nm, ref = exit_label(e.get('lb') or e['mk'])[0], gridref(e['x'], e['y'])
+        if (nm, ref) not in seen:
+            seen.add((nm, ref))
+            rows.append(dict(sym='→', color=PAL['exit_ink'], name=nm, ref=ref, x=round(e['x'] + ox), y=round(e['y'] + oy), layer='exits'))
+    rows += [dict(sym=sym, color=col, name=tag, ref=ref, tele=tele) for _, _, sym, col, tele, tag, ref in travel_legend]
+    if rows:
+        secs.append(dict(title='Getting around', kind='travel', items=rows))
+    if outliers:
+        secs.append(dict(title='Outliers: well above zone level', kind='outlier', color='#b03a2e', items=[
+            dict(n=n, name=mk['name'], lv=lvtext(lvrange(mk)), ref=ref) for n, mk, ref in outliers]))
+    for g, (col, heading, _) in GROUPS.items():
+        items = []
+        for c in (c for c in clusters if c['g'] == g):
+            for k, it in enumerate(c['items']):
+                mk = it['mk']
+                items.append(dict(n=c['n'] if k == 0 else '', name=mk['name'], lv=lvtext(lvrange(mk)),
+                                  tag='' if g in ('camp', 'named') else mk.get('category', ''), ref=c['ref'] if k == 0 else '',
+                                  note=(mk.get('note') or '').strip() if g in ('camp', 'named', 'danger', 'misc') else '',
+                                  approx=bool(mk.get('approximate')), out=bool(c.get('out')),
+                                  x=round(c['bx'] + ox), y=round(c['by'] + oy), layer=g))
+        if items:
+            secs.append(dict(title=heading.replace('&amp;', '&'), kind=g, color=col, items=items))
+    return secs
 
 
 def footer_credit():
