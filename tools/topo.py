@@ -226,6 +226,38 @@ def place_block(boxes, lines, X, Y, r, prefer=('right', 'left', 'below', 'above'
     return text_block(lines, tx, ty, anc)
 
 
+def callout_block(boxes, lines, X, Y, r, lead):
+    """Put a label block off to the side of its marker, joined to it by a light leader line.
+    Tries rings further and further out and takes the nearest free spot. Returns svg (the line goes into lead)."""
+    lines = [(t, round(sz * LS), w, c) for t, sz, w, c in lines]
+    bw, bh = block_size(lines)
+    best = None
+    for dist in (70, 100, 140, 190, 250, 320, 400):
+        for k in range(16):
+            ang = math.pi * 2 * k / 16 - math.pi / 4
+            cx, cy = X + math.cos(ang) * dist, Y + math.sin(ang) * dist * .8
+            anc = 'start' if math.cos(ang) > .3 else 'end' if math.cos(ang) < -.3 else 'middle'
+            x0 = cx if anc == 'start' else cx - bw if anc == 'end' else cx - bw / 2
+            b = (x0, cy - bh / 2, x0 + bw, cy + bh / 2)
+            if boxes.free(b, pad=6):
+                best = (cx, cy - bh / 2, anc, b); break
+        if best:
+            break
+    if best is None:                       # nowhere free: fall back to sitting beside the marker
+        return place_block(boxes, [(t, sz / LS, w, c) for t, sz, w, c in lines], X, Y, r)
+    tx, ty, anc, b = best
+    boxes.add(b)
+    # leader: from the marker's edge to the nearest point of the label's first line
+    fy = b[1] + lines[0][1] * .65
+    ex = min(max(X, b[0] - 4), b[2] + 4)
+    ey = min(max(Y, b[1]), b[3]) if b[0] - 4 <= X <= b[2] + 4 else fy
+    d = math.hypot(ex - X, ey - Y) or 1
+    sx, sy = X + (ex - X) / d * (r + 2), Y + (ey - Y) / d * (r + 2)
+    lead.append(f'<path d="M{sx:.1f},{sy:.1f}L{ex:.1f},{ey:.1f}" stroke="#5a4e42" stroke-width="1.3" stroke-opacity=".5" fill="none"/>'
+                f'<circle cx="{ex:.1f}" cy="{ey:.1f}" r="1.8" fill="#5a4e42" fill-opacity=".5"/>')
+    return text_block(lines, tx, ty, anc)
+
+
 # ---------------------------------------------------------------- symbols
 
 def sym_triangle(x, y, col, r=11):
@@ -365,7 +397,8 @@ def render_topo(site, m, out_dir):
 
     # ---- symbols and labels
     boxes = Boxes(W, H)
-    sym, txt = [], []
+    sym, txt, lead = [], [], []
+    callouts, beside = [], []   # labels placed after the place names: mobs on leader lines, the rest beside their marker
     zm = R.ZMETA.get(m['id'], {})
     cap = R.zone_cap(zm, z.markers)
     places = [lb for k, lb, _, _ in items if k == 'lb' and lb.get('kind') in ('district', 'building', 'region')
@@ -465,24 +498,19 @@ def render_topo(site, m, out_dir):
         sym.append(sym_triangle(X, Y, C['camp']))
         boxes.add((X - 11, Y - 11, X + 11, Y + 8))
     for c, X, Y in camps:
-        lv = lv_of(c)
-        lines = [(c['name'] + (f'  {lv}' if lv else ''), 17, 'Bold', C['ink'])]
+        lines = [(c['name'], 17, 'Bold', C['ink'])]
         for it, _, _ in sorted(members[id(c)], key=lambda t: -(R.lvrange(t[0]) or (0, 0))[1]):
-            lv2 = lv_of(it)
             o = is_out(it)
-            lines.append((it['name'] + (f' {lv2}' if lv2 else '') + (' !' if o else ''),
-                          14, 'SemiBold' if o else 'Regular', C['out'] if o else C['sub']))
-        txt.append(place_block(boxes, lines, X, Y, 12))
+            lines.append((it['name'] + (' !' if o else ''), 14, 'SemiBold' if o else 'Regular', C['out'] if o else C['sub']))
+        callouts.append((lines, X, Y, 12))
 
     for it, X, Y in loose:
         o = is_out(it)
         sym.append(sym_diamond(X, Y, C['out'] if o else C['named'], 8, bool(it.get('approximate'))))
         boxes.add((X - 9, Y - 9, X + 9, Y + 9))
     for it, X, Y in loose:
-        lv = lv_of(it)
         o = is_out(it)
-        txt.append(place_block(boxes, [(it['name'] + (f'  {lv}' if lv else '') + (' !' if o else ''),
-                                        15, 'Bold', C['out'] if o else C['named'])], X, Y, 9))
+        callouts.append(([(it['name'] + (' !' if o else ''), 15, 'Bold', C['out'] if o else C['named'])], X, Y, 9))
 
     # NPCs, services and the rest
     for it, X, Y in mks:
@@ -504,7 +532,7 @@ def render_topo(site, m, out_dir):
         else:
             sym.append(sym_square(X, Y, '#6b6b6b', 6)); lines = [(it['name'], 13, 'SemiBold', '#555')]
         boxes.add((X - 8, Y - 8, X + 8, Y + 8))
-        txt.append(place_block(boxes, lines, X, Y, 8))
+        beside.append((lines, X, Y, 8))
 
     # place names: dark, larger, centred on the place; tried at a smaller size and nearby before squeezing in
     for p in sorted(places, key=lambda p: -p.get('priority', 0)):
@@ -528,6 +556,19 @@ def render_topo(site, m, out_dir):
         boxes.add(b)
         txt.append(f'<text class="halo" x="{X:.0f}" y="{Y + dy:.0f}" {tattr(size, w)} text-anchor="middle" '
                    f'fill="{C["label"]}" letter-spacing=".3">{escape(nm)}</text>')
+    for lines, X, Y, r in beside:
+        txt.append(place_block(boxes, lines, X, Y, r))
+    for lines, X, Y, r in sorted(callouts, key=lambda c: -len(c[0])):   # biggest blocks first, while there is room
+        txt.append(callout_block(boxes, lines, X, Y, r, lead))
+
+    # the mob list for the key: every camp (with its named mobs) and lone named mob, with levels
+    mob_list = []
+    for c, X, Y in sorted(camps, key=lambda t: t[0]['name'].lower()):
+        mob_list.append(('camp', c['name'], lv_of(c), False))
+        for it, _, _ in sorted(members[id(c)], key=lambda t: t[0]['name'].lower()):
+            mob_list.append(('member', it['name'], lv_of(it), is_out(it)))
+    for it, X, Y in sorted(loose, key=lambda t: t[0]['name'].lower()):
+        mob_list.append(('named', it['name'], lv_of(it), is_out(it)))
 
     # elevation labels along index contours, kept clear of everything else
     clab = []
@@ -585,7 +626,28 @@ def render_topo(site, m, out_dir):
     colw = (W + 2 * MARGIN - 80) / KEY_COLS
     rows_n = math.ceil(len(key_items) / KEY_COLS)
     key_top = TOP + H + 2 * MARGIN + 10
-    key_h = 80 + rows_n * 40 + 100
+    MOB_COLS, MOB_ROW = 4, 30
+    # pack into columns without splitting a camp from its named mobs
+    groups = []
+    for e in mob_list:
+        if e[0] == 'member' and groups:
+            groups[-1].append(e)
+        else:
+            groups.append([e])
+    target = math.ceil(len(mob_list) / MOB_COLS)
+    while True:
+        cols_ = [[]]
+        for g_ in groups:
+            if cols_[-1] and len(cols_[-1]) + len(g_) > target:
+                cols_.append([])
+            cols_[-1].extend(g_)
+        if len(cols_) <= MOB_COLS:
+            break
+        target += 1
+    mob_rows = max((len(c_) for c_ in cols_), default=0)
+    mob_pos = [(ci, ri, e) for ci, c_ in enumerate(cols_) for ri, e in enumerate(c_)]
+    mob_h = (70 + mob_rows * MOB_ROW) if mob_list else 0
+    key_h = 80 + rows_n * 40 + 100 + mob_h
     full_w, full_h = W + 2 * MARGIN, key_top + key_h
 
     def key_sym(kind, colr, x, y):
@@ -595,7 +657,7 @@ def render_topo(site, m, out_dir):
                 'water': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["water"]}" stroke="{C["water_line"]}"/>',
                 'foul': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["foul"]}" stroke="{C["water_line"]}"/>',
                 'shallow': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["shallow"]}"/>',
-                'rock': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["rock"]}"/><rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="url(#xh)" stroke="{C["cliff"]}" stroke-width="1.6"/>',
+                'rock': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["rock"]}" stroke="{C["cliff"]}" stroke-width="1.6"/>',
                 'cont': f'<path d="M{x - 14},{y + 4}Q{x},{y - 10} {x + 14},{y + 4}" fill="none" stroke="{C["index"]}" stroke-width=".9" stroke-opacity=".55"/>'
                         f'<path d="M{x - 14},{y + 9}Q{x},{y - 4} {x + 14},{y + 9}" fill="none" stroke="{C["contour"]}" stroke-width=".5" stroke-opacity=".3"/>'}[kind]
 
@@ -639,7 +701,7 @@ def render_topo(site, m, out_dir):
         a(f'<path d="{land_d}" fill="{C["land"]}" fill-rule="evenodd"/>')
     a(f'<image href="{tint_href}" width="{W}" height="{H}" preserveAspectRatio="none"/>')
     if rock_d:
-        a(f'<path d="{rock_d}" fill="{C["rock"]}" fill-rule="evenodd"/><path d="{rock_d}" fill="url(#xh)" fill-rule="evenodd"/>')
+        a(f'<path d="{rock_d}" fill="{C["rock"]}" fill-rule="evenodd"/>')
     a(f'<path d="{"".join(minor)}" fill="none" stroke="{C["contour"]}" stroke-width=".5" stroke-opacity=".3" stroke-linejoin="round"/>')
     a(f'<path d="{"".join(major)}" fill="none" stroke="{C["index"]}" stroke-width=".9" stroke-opacity=".55" stroke-linejoin="round"/>')
     if rock_d:
@@ -648,6 +710,7 @@ def render_topo(site, m, out_dir):
         a(f'<path d="{land_d}" fill="none" stroke="{C["water_line"]}" stroke-width="1.2" stroke-linejoin="round"/>')
     a(f'<path d="{"".join(grid_lines)}" stroke="{C["grid"]}" stroke-width=".7" fill="none" opacity=".28"/>')
     a(''.join(clab))
+    a(''.join(lead))
     a(''.join(sym))
     a(''.join(txt))
     a('</g>')
@@ -677,6 +740,23 @@ def render_topo(site, m, out_dir):
         cy_ = ky + 128 + (k // KEY_COLS) * 40
         a(f'<g transform="translate({cx_:.0f},{cy_:.0f}) scale(1.3)">{key_sym(kind, colr, 0, 0)}</g>')
         a(f'<text x="{cx_ + 30:.0f}" y="{cy_ + 5:.0f}" {tattr(20, "Regular")} fill="{C["ink"]}">{escape(label)}</text>')
+    if mob_list:                           # levels live here, not on the map
+        my0 = ky + 128 + rows_n * 40 + 30
+        a(f'<text x="{MARGIN}" y="{my0}" {tattr(22, "Bold")} fill="{C["ink"]}">MOBS AND LEVELS</text>')
+        mcw = (W + 2 * MARGIN - 80) / MOB_COLS
+        for ci, ri, (kind, nm, lv, bad) in mob_pos:
+            mx = MARGIN + 20 + ci * mcw
+            my = my0 + 40 + ri * MOB_ROW
+            col = C['out'] if bad else C['ink']
+            if kind == 'camp':
+                a(sym_triangle(mx, my - 6, C['camp'], 8))
+                a(f'<text x="{mx + 16:.0f}" y="{my:.0f}" {tattr(18, "Bold")} fill="{col}">{escape(nm)}'
+                  + (f'<tspan font-weight="400" fill="{C["sub"]}">  {escape(lv)}</tspan>' if lv else '') + '</text>')
+            else:
+                ind = 30 if kind == 'member' else 0
+                a(sym_diamond(mx + ind, my - 6, C['out'] if bad else C['named'], 6 if kind == 'named' else 4))
+                a(f'<text x="{mx + ind + 14:.0f}" y="{my:.0f}" {tattr(17, "SemiBold" if kind == "named" else "Regular")} fill="{col}">'
+                  f'{escape(nm)}' + (' !' if bad else '') + (f'<tspan fill="{C["sub"]}" font-weight="400">  {escape(lv)}</tspan>' if lv else '') + '</text>')
     att = m.get('attribution') or {}
     credit = R.footer_credit().replace('traced from', 'from')
     if att.get('text'):
