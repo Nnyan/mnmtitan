@@ -1224,7 +1224,13 @@ def main():
                 shutil.copyfile(r[0], pv / f"{m['id']}.svg")
                 zones[m['id']] = {'id': m['id'], 'title': m['title']}
     zl.write_text(json.dumps(sorted(zones.values(), key=lambda z: z['title']), indent=1), encoding='utf-8')
-    shutil.copyfile(Path(__file__).resolve().parent / 'topo-preview' / 'index.html', pv / 'index.html')
+    page = (Path(__file__).resolve().parent / 'topo-preview' / 'index.html').read_text(encoding='utf-8')
+    (pv / 'index.html').write_text(page, encoding='utf-8')
+    # and one file with every sheet inside, which opens straight from disk (no web server needed)
+    zs = sorted(zones.values(), key=lambda z: z['title'])
+    embed = {'zones': zs, 'svg': {z['id']: (pv / f"{z['id']}.svg").read_text(encoding='utf-8') for z in zs if (pv / f"{z['id']}.svg").exists()}}
+    js = json.dumps(embed, ensure_ascii=False).replace('</', '<\\/')
+    (out / 'trial' / 'topo-maps.html').write_text(page.replace('<script>{', f'<script>window.TOPO_EMBED={js};</script>\n<script>{{', 1), encoding='utf-8')
 
 
 if __name__ == '__main__':

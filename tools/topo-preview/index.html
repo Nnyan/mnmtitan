@@ -143,7 +143,7 @@ lb.addEventListener('input',e=>{if(e.target.id!='mf')return;const q=e.target.val
  const lone=lb.querySelector('.lone');if(lone)lone.hidden=![...lone.querySelectorAll('li[data-q]')].some(li=>!li.hidden);$('mnone').hidden=n>0});
 /* loading */
 async function load(z){store('topo-zone',z);msg.hidden=false;msg.textContent='Loading map…';
- try{const t=await (await fetch(z+'.svg')).text();s?.remove();v.insertAdjacentHTML('afterbegin',t);s=v.querySelector('svg');
+ try{const t=window.TOPO_EMBED?TOPO_EMBED.svg[z]:await (await fetch(z+'.svg')).text();s?.remove();v.insertAdjacentHTML('afterbegin',t);s=v.querySelector('svg');
   const md=s.querySelector('#topo-legend');L=md?JSON.parse(md.textContent):null;
   const mv=s.getAttribute('data-map-view'),vb=(L&&mv?mv:s.getAttribute('viewBox')).split(/\s+/).map(Number);
   v.classList.toggle('split',!!(L&&mv));H={x:vb[0],y:vb[1],w:vb[2],h:vb[3]};
@@ -153,7 +153,7 @@ async function load(z){store('topo-zone',z);msg.hidden=false;msg.textContent='Lo
 const sel=$('zone');
 sel.onchange=()=>{location.hash=sel.value;load(sel.value)};
 const fromHash=()=>{const h=location.hash.slice(1);if([...sel.options].some(o=>o.value===h)&&h!==sel.value){sel.value=h;load(h)}};
-(async()=>{try{const zs=await (await fetch('zones.json')).json();if(zs.length)sel.innerHTML=zs.map(z=>`<option value="${esc(z.id)}">${esc(z.title)}</option>`).join('')}catch(e){}
+(async()=>{try{const zs=window.TOPO_EMBED?TOPO_EMBED.zones:await (await fetch('zones.json')).json();if(zs.length)sel.innerHTML=zs.map(z=>`<option value="${esc(z.id)}">${esc(z.title)}</option>`).join('')}catch(e){}
  const h0=location.hash.slice(1)||store('topo-zone');if([...sel.options].some(o=>o.value===h0))sel.value=h0;load(sel.value)})();
 addEventListener('hashchange',fromHash);
 v.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.exp(e.deltaY*0.0015),e.clientX,e.clientY)},{passive:false});

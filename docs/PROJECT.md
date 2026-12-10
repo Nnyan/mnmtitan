@@ -153,7 +153,9 @@ of the tile folder, and tracing takes about 30 seconds.
 * each sheet, saved as `<zone>.svg`;
 * `zones.json`, listing every zone rendered so far.
 
-Serve it with `python3 -m http.server` from that folder. The viewer has:
+Serve it with `python3 -m http.server` from that folder. Each run also writes `out/trial/topo-maps.html`, a
+single file with every sheet embedded (`window.TOPO_EMBED`). It opens straight from disk with no server, and is the
+file to hand the owner. The viewer has:
 * a zone picker, which remembers the last zone and supports `#zone` hash links;
 * pan and zoom;
 * a Layers menu, remembered in localStorage (`topo-layers-off`);
