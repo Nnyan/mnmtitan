@@ -195,7 +195,23 @@ The colour is picked from the middle of the mob's level range. It fills the camp
 on the map, and the Mobs list. Named mobs well above the zone's level keep a red name. Many Vale of Zintar camps
 have no levels in the atlas data, so they are grey.
 
-**Grid numbers** sit just inside the map's edge (`L-grid` layer), not in the margin.
+**Grid numbers** sit just inside the map's edge (`L-grid` layer), not in the margin. They have only a faint light
+edge, not a white box (the `.soft` class).
+
+**Zoomed-out view.**
+* When the normal labels would be too small to read (under 0.5 screen pixels per sheet unit), the viewer adds class
+  `far`. This hides the small labels (`.T-lab`, the normal grid numbers `.gn`) and shows the `.T-over` group.
+* `.T-over` holds big names for areas, zone lines and landmarks, plus big grid numbers. These are sized for the
+  whole map seen at about 1000 px (`OV` in topo.py) and placed so they cover no point of interest.
+* The `.T-over` group is hidden in the plain SVG, so prints are unchanged.
+
+**Hover popup.** The legend data has `pois` (x, y, name, description, kind) for every point of interest. Hovering
+(or tapping, on a touch screen) near one shows a small popup with its name and type.
+
+**Landmarks.**
+* Place names with atlas priority under 70 (towers, caves, statues, wrecks, the Wizard Pyramid Chamber...) get a
+  survey-point marker (a ring with a dot) at their spot, with the name beside it, so the name points at something.
+* Names with priority 70 or more are areas, with the name centred and no marker.
 
 Nothing needs setting up per zone:
 * `render_topo` writes the legend content as JSON into each sheet, in `<metadata id="topo-legend">`:
@@ -316,6 +332,9 @@ This feedback came from several rounds on the Vale of Zintar topo sheet. Keep to
   * Legend and Mobs each open by clicking, as compact panels (not wide columns).
   * Mob levels are shown by a colour code, not as text. A mob name with several camps lists each camp separately
     under that name.
+  * Zoomed all the way out, the main area and landmark names must be big enough to read without covering points of
+    interest. Hovering a point of interest shows its name in a small popup.
+  * Every name must point at something on the map (hence the landmark markers).
   * These settings are the template for every map: no per-zone tweaking.
 * The owner once asked for "paths", and an attempt that drew walking routes from the wizard portal to every zone
   line was **wrong**. They meant terrain (the valley) and real roads. Ask, or show a draft, when a request is open
@@ -325,7 +344,8 @@ This feedback came from several rounds on the Vale of Zintar topo sheet. Keep to
 
 | Commit | What |
 |---|---|
-| (this) | Topo viewer: map fills the window, grid numbers inside the edge, Layers/Legend/Mobs as compact cards, mobs coloured by level band, camps listed per camp under their name |
+| (this) | Topo: big names and grid numbers when zoomed out, hover popups for points of interest, landmark markers, no white box behind grid numbers |
+| 13ba8db | Topo viewer: map fills the window, grid numbers inside the edge, Layers/Legend/Mobs as compact cards, mobs coloured by level band, camps listed per camp under their name |
 | 54fc4f3 | Topo: one self-contained HTML file (`out/trial/topo-maps.html`) |
 | 0ba4d42 | Topo viewer: legend in its own panel, embedded legend data, preview folder written by topo.py |
 | ec922bc | Topo: soft see-through rock; project notes (this file); topo preview page in the repo |

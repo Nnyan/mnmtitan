@@ -188,7 +188,8 @@ The sheet lands in `out/trial/`. Each run also writes a ready-made viewer to `ou
 folder (`python3 -m http.server`), or open `out/trial/topo-maps.html`, one file with every sheet inside that
 works straight from disk. The map fills the window. **Layers**, **Legend** and **Mobs** open as small cards over it.
 Mobs are coloured by level band (the Legend shows the colours), and the Mobs card lists every camp under its name;
-click one to find it on the map. Project
+click one to find it on the map. Zoomed out, the map shows big area, zone-line and landmark names instead of the
+small labels, and pointing at any marker shows its name in a popup. Project
 notes for whoever works on this next (goals, history, sources, how it fits together) are in
 [`docs/PROJECT.md`](docs/PROJECT.md). Its labels use Inter (SIL Open Font License, `fonts/OFL-Inter.txt`).
 

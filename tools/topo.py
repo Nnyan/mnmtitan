@@ -360,6 +360,13 @@ def sym_diamond(x, y, col, r=8, dashed=False):
             f'stroke="#fff" stroke-width="1.4"{d}/>')
 
 
+def sym_landmark(x, y, r=6):
+    """A survey-style point for a named landmark: a dark ring with a dot."""
+    return (f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r + 1.5}" fill="#fff" fill-opacity=".85"/>'
+            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r}" fill="none" stroke="{C["ink"]}" stroke-width="2"/>'
+            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2" fill="{C["ink"]}"/>')
+
+
 def sym_square(x, y, col, r=7):
     return f'<rect x="{x - r:.1f}" y="{y - r:.1f}" width="{2 * r}" height="{2 * r}" rx="2" fill="{col}" stroke="#fff" stroke-width="1.4"/>'
 
@@ -596,6 +603,10 @@ def render_topo(site, m, out_dir):
     pos = {}
     for k, it, u, v in items:
         pos[id(it)] = S(u, v)
+    pois = []                                   # every point of interest, for the viewer's hover popup
+
+    def poi(X, Y, name, sub, kind):
+        pois.append([round(X, 1), round(Y, 1), name, sub, kind])
 
     # mob areas (where a kind of mob roams) and known patrol paths, from the markers' drawn shapes
     shapes = []
@@ -820,6 +831,7 @@ def render_topo(site, m, out_dir):
         X, Y = min(max(X, 22), W - 22), min(max(Y, 22), H - 22)
         glyph = '★' if tele else ARROW.get(it.get('arrow') or it.get('direction') or '', '→')
         sym.append(lay('exits', sym_disc(X, Y, C['exit'], 13, glyph, 15)))
+        poi(X, Y, dest, 'Teleporter' if tele else 'Zone line', 'exit')
         boxes.add((X - 15, Y - 15, X + 15, Y + 15))
         side = ('left', 'below', 'above', 'right') if X > W * .8 else ('right', 'below', 'above', 'left')
         txt.append(lay('exits', place_block(boxes, [(dest, 17, 'Bold', C['ink']), ('zone line', 12, 'Regular', C['sub'])], X, Y, 14, side)))
@@ -838,6 +850,7 @@ def render_topo(site, m, out_dir):
         done_p.append((pk, X, Y))
         colr, letter, label = R.PORTAL[pk]
         sym.append(lay('exits', sym_disc(X, Y, colr, 13, letter, 14, ring=True)))
+        poi(X, Y, label.replace('&amp;', '&'), 'Portal spot', 'exit')
         boxes.add((X - 19, Y - 19, X + 19, Y + 19))
         txt.append(lay('exits', place_block(boxes, [(label.replace('&amp;', '&'), 15, 'Bold', colr)], X, Y, 18)))
 
@@ -865,9 +878,11 @@ def render_topo(site, m, out_dir):
     for c, X, Y in camps:                  # small markers for named mobs that sit inside a camp
         for it, mx, my in members[id(c)]:
             sym.append(lay('named', sym_diamond(mx, my, lcol(it), 7, bool(it.get('approximate')))))
+            poi(mx, my, it['name'], 'Named mob' + (f' · {lv_of(it)}' if lv_of(it) else '') + f' · {c["name"]}', 'named')
             boxes.add((mx - 8, my - 8, mx + 8, my + 8))
     for c, X, Y in camps:
         sym.append(lay('camps', sym_triangle(X, Y, lcol(c))))
+        poi(X, Y, c['name'], 'Mob camp' + (f' · {lv_of(c)}' if lv_of(c) else ''), 'camp')
         boxes.add((X - 11, Y - 11, X + 11, Y + 8))
     for c, X, Y in camps:
         callouts.append(([(c['name'], 17, 'Bold', C['ink'])], X, Y, 12, 'camps'))
@@ -878,6 +893,7 @@ def render_topo(site, m, out_dir):
     for it, X, Y in loose:
         o = is_out(it)
         sym.append(lay('named', sym_diamond(X, Y, lcol(it), 8, bool(it.get('approximate')))))
+        poi(X, Y, it['name'], 'Named mob' + (f' · {lv_of(it)}' if lv_of(it) else ''), 'named')
         boxes.add((X - 9, Y - 9, X + 9, Y + 9))
     for it, X, Y in loose:
         o = is_out(it)
@@ -903,6 +919,7 @@ def render_topo(site, m, out_dir):
         else:
             sym.append(lay('npcs', sym_square(X, Y, '#6b6b6b', 6))); lines = [(it['name'], 13, 'SemiBold', '#555')]
         boxes.add((X - 8, Y - 8, X + 8, Y + 8))
+        poi(X, Y, lines[0][0], cat or 'Point of interest', 'npc')
         beside.append((lines, X, Y, 8))
 
     # place names: dark, larger, centred on the place; tried at a smaller size and nearby before squeezing in
@@ -911,6 +928,14 @@ def render_topo(site, m, out_dir):
         nm = p['name']
         italic = '(' in nm
         big = p.get('priority', 0) >= 70
+        if not big:                        # a landmark (tower, cave, statues, wreck...): mark the spot it names
+            sym.append(lay('places', sym_landmark(X, Y)))
+            poi(X, Y, nm, 'Landmark', 'place')
+            boxes.add((X - 8, Y - 8, X + 8, Y + 8))
+            txt.append(lay('places', place_block(boxes, [(nm, 16, 'Italic' if italic else 'Bold', C['label'])], X, Y, 8,
+                                                 ('right', 'left', 'above', 'below'))))
+            continue
+        poi(X, Y, nm, 'Area', 'place')
         for size in ((28, 24) if big else (23, 20)):
             w = 'Italic' if italic else 'Bold'
             bw = tw(nm, size, w)
@@ -1006,7 +1031,7 @@ def render_topo(site, m, out_dir):
                         f'fill="{C["index"]}" transform="rotate({ang:.0f} {p.x:.1f} {p.y:.1f})">{t}</text>')
 
     # ---- coordinate grid in game metres (world x runs up the page, world z across it)
-    grid_lines, grid_txt = [], []
+    grid_lines, grid_txt, grid_ov = [], [], []
     corners = [pl.inv(u0 + a / s, v0 + b / s) for a, b in ((0, 0), (W, 0), (0, H), (W, H))]
     xs = [c[0] for c in corners]; zs = [c[1] for c in corners]
     for axis in ('x', 'z'):
@@ -1017,24 +1042,74 @@ def render_topo(site, m, out_dir):
             p1 = S(*pl.fwd(val, ohi) if axis == 'x' else pl.fwd(ohi, val))
             grid_lines.append(f'M{p0[0]:.1f},{p0[1]:.1f}L{p1[0]:.1f},{p1[1]:.1f}')
             t = f'{val:g}'
-            ga = f'{tattr(24, "SemiBold")} class="halo" fill="{C["gridtxt"]}"'   # numbers sit just inside the map's edge
+            ga = f'{tattr(24, "SemiBold")} class="soft gn" fill="{C["gridtxt"]}"'   # numbers sit just inside the map's edge
             if abs(p1[1] - p0[1]) < abs(p1[0] - p0[0]):          # runs across: label at the left and right edges
                 y = (p0[1] + p1[1]) / 2
                 if 40 < y < H - 40:
+                    grid_ov.append(('lr', y, t))
                     grid_txt.append(f'<text x="10" y="{y - 7:.0f}" {ga}>{t}</text>'
                                     f'<text x="{W - 10}" y="{y - 7:.0f}" {ga} text-anchor="end">{t}</text>')
             else:                                                 # runs up and down: label at the top and bottom edges
                 x = (p0[0] + p1[0]) / 2
                 if 60 < x < W - 60:
+                    grid_ov.append(('tb', x, t))
                     grid_txt.append(f'<text x="{x + 7:.0f}" y="30" {ga}>{t}</text>'
                                     f'<text x="{x + 7:.0f}" y="{H - 12}" {ga}>{t}</text>')
+
+    # ---- the zoomed-out view: big names for areas, zone lines and landmarks, kept off every point of interest.
+    # The viewer shows these (and hides the small labels) when the small labels would be too small to read.
+    k0 = 1000 / max(W, H)                        # roughly the scale the whole map is seen at
+    OV = min(max(17 / k0, 22), 80)               # about 17 screen pixels at that scale
+    ob = Boxes(W, H)
+    pad_ = 7 / k0
+    for X, Y, nm_, sub_, kd_ in pois:
+        if sub_ != 'Area':                       # an area's name goes on the area itself
+            ob.add((X - pad_, Y - pad_, X + pad_, Y + pad_))
+    gsz = OV * .7
+    ga2 = f'{tattr(round(gsz), "SemiBold")} fill="{C["gridtxt"]}" paint-order="stroke" stroke="#fff" stroke-opacity=".35" stroke-width="{gsz * .06:.1f}"'
+    gfar = []
+    for kind_, at_, t in grid_ov:
+        if kind_ == 'lr' and 2 * gsz < at_ < H - 2 * gsz:
+            ob.add((0, at_ - gsz * 1.2, gsz * 3.4, at_)); ob.add((W - gsz * 3.4, at_ - gsz * 1.2, W, at_))
+            gfar.append(f'<text x="{gsz * .4:.0f}" y="{at_ - gsz * .25:.0f}" {ga2}>{t}</text>'
+                        f'<text x="{W - gsz * .4:.0f}" y="{at_ - gsz * .25:.0f}" {ga2} text-anchor="end">{t}</text>')
+        elif kind_ == 'tb' and 3 * gsz < at_ < W - 3 * gsz:
+            ob.add((at_, 0, at_ + gsz * 3.4, gsz * 1.5)); ob.add((at_, H - gsz * 1.3, at_ + gsz * 3.4, H))
+            gfar.append(f'<text x="{at_ + gsz * .3:.0f}" y="{gsz * 1.2:.0f}" {ga2}>{t}</text>'
+                        f'<text x="{at_ + gsz * .3:.0f}" y="{H - gsz * .45:.0f}" {ga2}>{t}</text>')
+    over = [lay('grid', ''.join(gfar))]
+    big_places = sorted([p_ for p_ in places if p_.get('priority', 0) >= 70], key=lambda p_: -p_.get('priority', 0))
+    marks = sorted([p_ for p_ in places if p_.get('priority', 0) < 70], key=lambda p_: -p_.get('priority', 0))
+    cands = ([(*pos[id(p_)], p_['name'], 1.2, 'Bold', 'places', True) for p_ in big_places]
+             + [(X, Y, nm, .95, 'Bold', 'exits', False) for X, Y, nm, sub, kd in pois if kd == 'exit']
+             + [(*pos[id(p_)], p_['name'], .85, 'SemiBold', 'places', False) for p_ in marks])
+    for X, Y, nm, f_, w_, layer_, centred in cands:
+      done_ = False
+      for sz in (OV * f_, OV * f_ * .85):
+        if done_:
+            break
+        bw = tw(nm, sz, w_)
+        gap = 10 / k0
+        side_ = [(X + gap, Y + sz * .35, 'start'), (X - gap, Y + sz * .35, 'end'), (X, Y - gap - sz * .25, 'middle'), (X, Y + gap + sz * .85, 'middle')]
+        spots = ([(X, Y + sz * .35, 'middle'), (X, Y - sz * .9, 'middle'), (X, Y + sz * 1.6, 'middle'), (X, Y - sz * 1.9, 'middle'),
+                  (X, Y + sz * 2.6, 'middle')] + side_ if centred else side_ + [(X + gap, Y - sz * .6, 'start'), (X - gap, Y - sz * .6, 'end'),
+                                                                             (X + gap, Y + sz * 1.3, 'start'), (X - gap, Y + sz * 1.3, 'end')])
+        for tx, ty, anc in spots:
+            x0 = tx if anc == 'start' else tx - bw if anc == 'end' else tx - bw / 2
+            b_ = (x0, ty - sz * .8, x0 + bw, ty + sz * .25)
+            if ob.free(b_, pad=sz * .15):
+                ob.add(b_)
+                over.append(lay(layer_, f'<text x="{tx:.0f}" y="{ty:.0f}" {tattr(round(sz), w_)} text-anchor="{anc}" fill="{C["label"]}" '
+                                        f'paint-order="stroke" stroke="{C["halo"]}" stroke-width="{sz * .16:.1f}" stroke-linejoin="round">{escape(nm)}</text>'))
+                done_ = True
+                break
 
     # ---- key along the bottom
     key_items = [('tri', NO_LEVEL, 'Mob camp (colour shows level)'), ('dia', NO_LEVEL, 'Named mob, at its spawn spot (colour shows level)'),
                  ('redname', C['out'], 'Name in red: well above the zone’s level'), ('sq', C['npc'], 'NPC / vendor'),
                  ('sq', C['service'], 'Service (fishing, respawn point...)'), ('exit', C['exit'], 'Zone line'), ('road', C['road'], 'Road or trail (traced from the MnM Atlas map art)'), ('road_est', C['road_est'], 'Road, estimated (gaps, and on to zone lines)'),
                  ('area', C['camp'], 'Where a kind of mob roams'), ('path', C['named'], 'Known patrol path of a named mob or NPC'),
-                 ('port', R.PORTAL['wizard'][0], 'Portal or Exodus spot'),
+                 ('port', R.PORTAL['wizard'][0], 'Portal or Exodus spot'), ('landmark', C['ink'], 'Landmark (tower, cave, ruin...)'),
                  ('water', C['water'], 'Water (swimmable)'), ('shallow', C['shallow'], 'Shallow water (wade)'), ('foul', C['foul'], 'Foul water (putrid, swamp)'),
                  ('rock', '', 'Cliffs and ground nobody can reach'), ('cont', '', f'Contours every {CI} m, labelled every {INDEX} m')]
     key_items += [('band', col_, f'Level {lo}–{hi}' if hi < 999 else f'Level {lo}+') for lo, hi, col_ in BANDS]
@@ -1069,7 +1144,7 @@ def render_topo(site, m, out_dir):
     def key_sym(kind, colr, x, y):
         return {'redname': f'<text x="{x}" y="{y + 5}" {tattr(14, "Bold")} text-anchor="middle" fill="{colr}">Name</text>',
                 'band': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" rx="3" fill="{colr}"/>',
-                'tri': sym_triangle(x, y, colr, 9), 'dia': sym_diamond(x, y, colr, 8), 'dot': sym_diamond(x, y, colr, 5),
+                'tri': sym_triangle(x, y, colr, 9), 'landmark': sym_landmark(x, y, 6), 'dia': sym_diamond(x, y, colr, 8), 'dot': sym_diamond(x, y, colr, 5),
                 'sq': sym_square(x, y, colr, 7), 'exit': sym_disc(x, y, colr, 10, '→', 12),
                 'port': sym_disc(x, y, colr, 9, 'W', 10, ring=True),
                 'water': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["water"]}" stroke="{C["water_line"]}"/>',
@@ -1090,7 +1165,7 @@ def render_topo(site, m, out_dir):
     map_view = [MARGIN, TOP + MARGIN, W, H]                    # the map alone (grid numbers sit inside its edge)
     a(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {full_w} {full_h}" width="{full_w}" height="{full_h}" font-family="{FAMILY}" '
       f'data-map-view="{" ".join(f"{v_:g}" for v_ in map_view)}">')
-    a(f'<style>{fonts_css()} .halo{{paint-order:stroke;stroke:{C["halo"]};stroke-width:3.2px;stroke-linejoin:round}}</style>')
+    a(f'<style>{fonts_css()} .halo{{paint-order:stroke;stroke:{C["halo"]};stroke-width:3.2px;stroke-linejoin:round}} .soft{{paint-order:stroke;stroke:#fff;stroke-opacity:.35;stroke-width:1.6px;stroke-linejoin:round}} .T-over{{display:none}}</style>')
     # everything the key says, as data: a viewer shows it in its own panel instead of below the map
     info = []
     if zm.get('mob_min') is not None:
@@ -1100,9 +1175,9 @@ def render_topo(site, m, out_dir):
     pk_ = sorted({p['kind'] for p in zm.get('portals', [])}, key=list(R.PORTAL).index)
     if pk_:
         info.append(['Portals', ', '.join(R.PORTAL[k][2] for k in pk_)])
-    groups_ = {'Mobs': ['tri', 'dia', 'dia_out', 'area', 'path'], 'People and travel': ['sq', 'sq_svc', 'exit', 'port', 'road', 'road_est'],
+    groups_ = {'Mobs': ['tri', 'dia', 'dia_out', 'area', 'path'], 'People and travel': ['sq', 'sq_svc', 'exit', 'port', 'landmark', 'road', 'road_est'],
                'Terrain': ['water', 'shallow', 'foul', 'rock', 'cont']}
-    kinds_ = ['tri', 'dia', 'dia_out', 'sq', 'sq_svc', 'exit', 'road', 'road_est', 'area', 'path', 'port', 'water', 'shallow', 'foul', 'rock', 'cont']
+    kinds_ = ['tri', 'dia', 'dia_out', 'sq', 'sq_svc', 'exit', 'road', 'road_est', 'area', 'path', 'port', 'landmark', 'water', 'shallow', 'foul', 'rock', 'cont']
     by_kind = {k_: it_ for k_, it_ in zip(kinds_, key_items)}
     att_ = m.get('attribution') or {}
     credit_ = R.footer_credit().replace('traced from', 'from')
@@ -1113,7 +1188,7 @@ def render_topo(site, m, out_dir):
     legend = {'id': m['id'], 'title': m['title'], 'info': info,
               'key': [{'group': g_, 'items': [{'svg': key_sym(by_kind[k][0], by_kind[k][1], 0, 0), 'label': by_kind[k][2]}
                                              for k in ks if k in by_kind]} for g_, ks in groups_.items()],
-              'mobs': leg_mobs, 'loose': leg_loose, 'bands': leg_bands, 'offset': [MARGIN, TOP + MARGIN], 'px_per_m': PX_PER_M,
+              'mobs': leg_mobs, 'loose': leg_loose, 'bands': leg_bands, 'pois': pois, 'far_label': round(OV, 1), 'offset': [MARGIN, TOP + MARGIN], 'px_per_m': PX_PER_M,
               'notes': f'Contours every {CI} m, labelled every {INDEX} m. Elevations in metres (world y); sea level about +5 m. '
                        f'Grid every {GRID_M} m in world x (north) and z.',
               'credit': credit_ + f' Unofficial fan map, in the spirit of the classic EQ Atlas · data of {R.DRAWN or datetime.date.today().isoformat()}'}
@@ -1172,12 +1247,13 @@ def render_topo(site, m, out_dir):
                           f'<path d="{road_d}" fill="none" stroke="{C["road"]}" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>' if road_d else '')))
     a(''.join(lay(k, el) for k, el, _, _ in shapes if k == 'areas'))
     a(''.join(lay(k, el) for k, el, _, _ in shapes if k == 'paths'))
-    a(''.join(lead))
+    a('<g class="T-lab">' + ''.join(lead) + '</g>')
     a(''.join(sym))
-    a(''.join(txt))
+    a('<g class="T-lab">' + ''.join(txt) + '</g>')
     a('</g>')
     a(f'<rect width="{W}" height="{H}" fill="none" stroke="{C["ink"]}" stroke-width="2"/>')
     a(lay('grid', ''.join(grid_txt)))
+    a('<g class="T-over">' + ''.join(over) + '</g>')
     a(f'<text class="sheet-margin" transform="translate({-46},{H / 2:.0f}) rotate(-90)" {tattr(16, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">world x (m) · north ↑</text>')
     a(f'<text class="sheet-margin" x="{W / 2:.0f}" y="-30" {tattr(16, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">world z (m)</text>')
     a('</g>')
