@@ -1,0 +1,670 @@
+"""Topographic zone sheets (trial style): a true top-down plan with contour lines, a real coastline and labels that sit
+on the map instead of in boxes.
+
+The MnM Atlas draws its terrain at a slant: every point is lifted up the page by its height, like an illustrated
+3D view. Here that height term is dropped, so the sheet is a plain orthographic plan in game metres (Unity world
+units), and every marker is moved to match. Heights come from the walk grid, which has one height every 3 m of
+ground a player can reach; ground nobody can reach (cliff tops, mountains) has no heights and is cross-hatched.
+
+Usage: python topo.py <mnmatlas dir> <out dir> [zone ...]      (writes <out>/trial/<zone>.topo.svg)
+"""
+import base64, io, math, re, sys, datetime
+from pathlib import Path
+from html import escape
+
+import numpy as np
+from scipy import ndimage as ndi
+from scipy.spatial import cKDTree
+from skimage import measure
+from shapely.geometry import LineString
+from PIL import Image, ImageFont
+
+import ground
+import render as R
+from fsutil import write_atomic
+from zones_meta import portal_kind
+
+FONTS = R.FONTS
+PX_PER_M = 0.8          # sheet pixels per game metre
+CI, INDEX = 5, 25       # contour interval and index contour interval, metres
+GRID_M = 250            # coordinate grid, metres
+MARGIN = 64             # frame around the map (grid labels)
+TOP = 132               # title block
+FAMILY = "Inter, 'Segoe UI', Helvetica, Arial, sans-serif"
+
+C = dict(paper='#ffffff', land='#f7f5f0', ink='#24201b', label='#2b2620', sub='#5a4e42',
+         contour='#c4a481', index='#94643a', cliff='#7d4e27', rock='#efe8dc', hatch='#b8a487',
+         water='#bcd5ec', shallow='#d9e8f5', water_line='#5f8fbf', grid='#3e63ad', gridtxt='#2c4c8c',
+         camp='#c0392b', named='#7d3c98', npc='#2e5f9e', service='#2e7d4f', exit='#d06a00', out='#b03a2e',
+         travel='#24201b', halo='#fbfaf7')
+WEIGHT = {'Regular': ('400', 'normal'), 'SemiBold': ('600', 'normal'), 'Bold': ('700', 'normal'), 'Italic': ('400', 'italic')}
+
+_F = {}
+
+
+def font(size, w='Regular'):
+    k = (size, w)
+    if k not in _F:
+        _F[k] = ImageFont.truetype(str(FONTS / f'Inter-{w}.sub.otf'), size, layout_engine=ImageFont.Layout.BASIC)
+    return _F[k]
+
+
+def tw(text, size, w='Regular'):
+    return font(size, w).getlength(text)
+
+
+def fonts_css():
+    return ''.join(f"@font-face{{font-family:'Inter';font-weight:{wt};font-style:{st};src:url(data:font/woff2;base64,"
+                   f"{base64.b64encode((FONTS / f'Inter-{w}.sub.woff2').read_bytes()).decode()}) format('woff2');}}"
+                   for w, (wt, st) in WEIGHT.items())
+
+
+def tattr(size, w):
+    wt, st = WEIGHT[w]
+    return f'font-size="{size}"' + (f' font-weight="{wt}"' if wt != '400' else '') + (' font-style="italic"' if st == 'italic' else '')
+
+
+# ---------------------------------------------------------------- plan projection
+
+class Plan:
+    """Atlas projection without its slant: (world x, world z) -> plan pixels, in the atlas' own orientation."""
+
+    def __init__(self, pr):
+        ax, bx, cx, dx = pr['x']; ay, by, cy, dy = pr['y']
+        # the slant mixes height into the world-x screen axis and shortens it; give that axis its full length back
+        kx = math.hypot(ax, ay, bx, by) / max(math.hypot(ax, ay), 1e-9)
+        self.M = np.array([[ax * kx, cx], [ay * kx, cy]], float)
+        self.Minv = np.linalg.inv(self.M)
+        self.d = np.array([dx, dy], float)
+        self.per_m = math.sqrt(abs(np.linalg.det(self.M)))     # plan pixels per metre
+
+    def fwd(self, xi, zi):
+        return self.M[0, 0] * xi + self.M[0, 1] * zi + self.d[0], self.M[1, 0] * xi + self.M[1, 1] * zi + self.d[1]
+
+    def inv(self, u, v):
+        u2, v2 = u - self.d[0], v - self.d[1]
+        return self.Minv[0, 0] * u2 + self.Minv[0, 1] * v2, self.Minv[1, 0] * u2 + self.Minv[1, 1] * v2
+
+
+# ---------------------------------------------------------------- terrain classes
+
+LAND, ROCK, SHALLOW, WATER, SEA = 1, 0, 2, 3, 4
+
+
+def classify(meta, col, h, swim):
+    """Grid of terrain classes and heights at walk-grid resolution (rows = world z, columns = world x)."""
+    nx, nz = meta['nx'], meta['nz']
+    Hg = np.full((nz, nx), np.nan, np.float32)
+    Hg[col // nx, col % nx] = h
+    Sg = np.zeros((nz, nx), bool)
+    Sg[col[swim] // nx, col[swim] % nx] = True
+    Dg = ~np.isnan(Hg)
+
+    # each body of water has its own surface level (the sea, a lake, the oasis)
+    lab, n = ndi.label(Sg)
+    lvl = np.full(n + 1, np.nan, np.float32)
+    if n:
+        lvl[1:] = ndi.labeled_comprehension(Hg, lab, np.arange(1, n + 1), lambda v: np.percentile(v, 90), np.float32, np.nan)
+    _, (ri, ci) = ndi.distance_transform_edt(~Sg, return_indices=True)
+    near = lvl[lab[ri, ci]] if n else np.full_like(Hg, -1e9)
+
+    # walkable ground below the water level next to it is shallow water, not land (the grid only flags water as
+    # swimmable once it is 2.5 m deep, so beaches and sandbars came out as dry land)
+    dry = Dg & ~Sg
+    cand = dry & (Hg < near - 0.1)
+    cl, _ = ndi.label(cand)
+    touch = np.unique(cl[ndi.binary_dilation(Sg) & cand])
+    shallow = np.isin(cl, touch[touch > 0])
+    wet = Sg | shallow
+
+    # outside the walk data: open sea where the nearest known ground is water and the area runs off the grid's edge;
+    # anything else nobody can reach (enclosed cliffs, mountains, islands' rocky tops) is impassable
+    nod = ~Dg
+    bl, _ = ndi.label(nod)
+    edge = np.unique(np.concatenate([bl[0], bl[-1], bl[:, 0], bl[:, -1]]))
+    border = np.isin(bl, edge[edge > 0])
+    _, (ri2, ci2) = ndi.distance_transform_edt(nod, return_indices=True)
+    sea = border & wet[ri2, ci2]
+
+    cls = np.full((nz, nx), ROCK, np.int8)
+    cls[dry] = LAND
+    cls[shallow] = SHALLOW
+    cls[Sg] = WATER
+    cls[sea] = SEA
+    # heights everywhere (nearest known value) so the sampled surface is smooth up to the edges
+    _, (ri3, ci3) = ndi.distance_transform_edt(~Dg, return_indices=True)
+    Hf = ndi.gaussian_filter(Hg[ri3, ci3], 1.0)
+    return cls, Hf, dry
+
+
+# ---------------------------------------------------------------- vector helpers
+
+def mask_path(mask, smooth=1.2, tol=0.7, min_len=10):
+    f = ndi.gaussian_filter(np.pad(mask, 2).astype(np.float32), smooth)
+    parts = []
+    for c in measure.find_contours(f, 0.5):
+        if len(c) < min_len:
+            continue
+        pts = list(LineString(c[:, ::-1] - 2).simplify(tol).coords)
+        if len(pts) >= 3:
+            parts.append('M' + 'L'.join(f'{x:.1f},{y:.1f}' for x, y in pts) + 'Z')
+    return ''.join(parts)
+
+
+def line_path(pts):
+    return 'M' + 'L'.join(f'{x:.1f},{y:.1f}' for x, y in pts)
+
+
+class Boxes:
+    def __init__(self, W, H):
+        self.W, self.H, self.b = W, H, []
+
+    def free(self, b, pad=2):
+        if b[0] < 4 or b[1] < 4 or b[2] > self.W - 4 or b[3] > self.H - 4:
+            return False
+        return all(b[2] + pad < o[0] or b[0] - pad > o[2] or b[3] + pad < o[1] or b[1] - pad > o[3] for o in self.b)
+
+    def add(self, b):
+        self.b.append(b)
+
+
+def text_block(lines, x, y, anchor):
+    """lines: [(text, size, weight, colour)]. (x, y) is the top of the block."""
+    out = []
+    yy = y
+    for t, size, w, col in lines:
+        yy += size * 1.02
+        out.append(f'<text class="halo" x="{x:.0f}" y="{yy:.0f}" {tattr(size, w)} text-anchor="{anchor}" fill="{col}">{escape(t)}</text>')
+        yy += size * 0.24
+    return ''.join(out)
+
+
+def block_size(lines):
+    return max(tw(t, s, w) for t, s, w, _ in lines), sum(s * 1.26 for _, s, _, _ in lines)
+
+
+def place_block(boxes, lines, X, Y, r, prefer=('right', 'left', 'below', 'above')):
+    """Put a label block beside a symbol of radius r at (X, Y) without covering other labels. Returns svg."""
+    bw, bh = block_size(lines)
+    first = lines[0][1]
+    spots = {'right': (X + r + 6, Y - first * 0.66, 'start'), 'left': (X - r - 6, Y - first * 0.66, 'end'),
+             'below': (X, Y + r + 3, 'middle'), 'above': (X, Y - r - 4 - bh, 'middle')}
+    choice = None
+    for k in prefer:
+        tx, ty, anc = spots[k]
+        x0 = tx if anc == 'start' else tx - bw if anc == 'end' else tx - bw / 2
+        b = (x0, ty, x0 + bw, ty + bh)
+        if boxes.free(b):
+            choice = (tx, ty, anc, b); break
+    if choice is None:                     # crowded: nudge further out before giving up and overlapping
+        for d in (1.6, 2.4, 3.4):
+            for k in prefer:
+                tx, ty, anc = spots[k]
+                dx = {'right': (d - 1) * 24, 'left': -(d - 1) * 24}.get(k, 0)
+                dy = {'below': (d - 1) * 20, 'above': -(d - 1) * 20}.get(k, 0)
+                tx += dx; ty += dy
+                x0 = tx if anc == 'start' else tx - bw if anc == 'end' else tx - bw / 2
+                b = (x0, ty, x0 + bw, ty + bh)
+                if boxes.free(b):
+                    choice = (tx, ty, anc, b); break
+            if choice:
+                break
+    if choice is None:
+        tx, ty, anc = spots[prefer[0]]
+        x0 = tx if anc == 'start' else tx - bw if anc == 'end' else tx - bw / 2
+        choice = (tx, ty, anc, (x0, ty, x0 + bw, ty + bh))
+    tx, ty, anc, b = choice
+    boxes.add(b)
+    return text_block(lines, tx, ty, anc)
+
+
+# ---------------------------------------------------------------- symbols
+
+def sym_triangle(x, y, col, r=11):
+    return (f'<path d="M{x:.1f},{y - r:.1f}L{x + r * .95:.1f},{y + r * .65:.1f}L{x - r * .95:.1f},{y + r * .65:.1f}Z" '
+            f'fill="{col}" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/>')
+
+
+def sym_diamond(x, y, col, r=8, dashed=False):
+    d = ' stroke-dasharray="2 1.5"' if dashed else ''
+    return (f'<path d="M{x:.1f},{y - r:.1f}L{x + r:.1f},{y:.1f}L{x:.1f},{y + r:.1f}L{x - r:.1f},{y:.1f}Z" fill="{col}" '
+            f'stroke="#fff" stroke-width="1.4"{d}/>')
+
+
+def sym_square(x, y, col, r=7):
+    return f'<rect x="{x - r:.1f}" y="{y - r:.1f}" width="{2 * r}" height="{2 * r}" rx="2" fill="{col}" stroke="#fff" stroke-width="1.4"/>'
+
+
+def sym_disc(x, y, col, r, glyph='', gsize=None, ring=False):
+    s = f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r}" fill="{col}" stroke="#fff" stroke-width="2"/>'
+    if ring:
+        s += f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r + 5}" fill="none" stroke="{col}" stroke-width="1.5" stroke-dasharray="4 3"/>'
+    if glyph:
+        gs = gsize or int(r * 1.15)
+        s += f'<text x="{x:.1f}" y="{y + gs * .36:.1f}" {tattr(gs, "Bold")} text-anchor="middle" fill="#fff">{escape(glyph)}</text>'
+    return s
+
+
+ARROW = {'north': '↑', 'south': '↓', 'east': '→', 'west': '←', 'up': '↑', 'down': '↓'}
+
+
+# ---------------------------------------------------------------- the sheet
+
+def render_topo(site, m, out_dir):
+    z = R.Zone(site, m)
+    g = z.g
+    if g is None or len(z.levels) != 1 or g['meta'].get('format') != 'raster':
+        return None                                   # trial: single-level outdoor zones only
+    meta = g['meta']
+    pl = Plan(meta['project'])
+    nx, cell, x0g, z0g = meta['nx'], meta['cell'], meta['x0'], meta['z0']
+    col, h, swim = g['col'], g['h'], g['swim']
+    xi = (col % nx + .5) * cell + x0g
+    zi = (col // nx + .5) * cell + z0g
+    cu, cv = pl.fwd(xi, zi)                           # plan position of every walk cell
+
+    # markers and labels are in slanted atlas pixels: find the walk cell drawn under each and use its plan position
+    tree = cKDTree(np.column_stack([g['px'], g['py']]))
+
+    def to_plan(x, y):
+        _, k = tree.query((x, y))
+        return cu[k] + (x - g['px'][k]), cv[k] + (y - g['py'][k])
+
+    labels = R.load_labels(site, m.get('labelsFile'))
+    items = []
+    for mk in z.markers:
+        if 'x' in mk:
+            items.append(('mk', mk, *to_plan(mk['x'], mk['y'])))
+    for lb in labels:
+        if 'x' in lb:
+            items.append(('lb', lb, *to_plan(lb['x'], lb['y'])))
+
+    # sheet extent: the walk data plus every marker, with a little sea or rock around it
+    u0, u1 = np.percentile(cu, [0.02, 99.98]); v0, v1 = np.percentile(cv, [0.02, 99.98])
+    for _, _, u, v in items:
+        u0, u1, v0, v1 = min(u0, u), max(u1, u), min(v0, v), max(v1, v)
+    pad = max(u1 - u0, v1 - v0) * 0.025
+    u0 -= pad; v0 -= pad; u1 += pad; v1 += pad
+    s = PX_PER_M / pl.per_m                           # sheet px per plan px
+    W, H = int((u1 - u0) * s), int((v1 - v0) * s)
+
+    def S(u, v):
+        return (u - u0) * s, (v - v0) * s
+
+    # ---- terrain sampled onto the sheet
+    cls_g, Hf, _ = classify(meta, col, h, swim)
+    uu, vv = np.meshgrid((np.arange(W, dtype=np.float32) + .5) / s + u0, (np.arange(H, dtype=np.float32) + .5) / s + v0)
+    wx, wz = pl.inv(uu, vv)
+    gc = (wx - x0g) / cell - .5
+    gr = (wz - z0g) / cell - .5
+    del uu, vv, wx, wz
+    cls = ndi.map_coordinates(cls_g, [gr, gc], order=0, mode='nearest')
+    hs = ndi.map_coordinates(Hf, [gr, gc], order=1, mode='nearest').astype(np.float32)
+    del gr, gc
+    hs = ndi.gaussian_filter(hs, 1.3)
+    land = cls == LAND
+    rock = cls == ROCK
+    ground_m = land | rock
+
+    # ---- hillshade (light from the north-west), only on known ground
+    gy, gx = np.gradient(hs, 1 / PX_PER_M)
+    slope = np.arctan(np.hypot(gx, gy) * 1.6)
+    aspect = np.arctan2(-gx, gy)
+    az, alt = math.radians(315), math.radians(45)
+    shade = np.sin(alt) * np.cos(slope) + np.cos(alt) * np.sin(slope) * np.cos(az - aspect)
+    dark = np.clip((0.86 - shade) * 0.55, 0, 0.32) * land
+    light = np.clip((shade - 0.93) * 2.5, 0, 0.25) * land
+    rgba = np.zeros((H, W, 4), np.uint8)
+    rgba[..., :3] = np.where((dark > 0)[..., None], np.array([92, 70, 48], np.uint8), np.array([255, 255, 255], np.uint8))
+    rgba[..., 3] = (np.maximum(dark, light) * 255).astype(np.uint8)
+    img = Image.fromarray(rgba, 'RGBA').resize((max(1, W // 2), max(1, H // 2)), Image.BILINEAR)
+    buf = io.BytesIO(); img.save(buf, 'PNG', optimize=True)
+    shade_href = 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()
+
+    # ---- contours on walkable ground
+    cmask = ndi.binary_erosion(land, iterations=1)
+    lo, hi = float(np.nanmin(hs[land])), float(np.nanmax(hs[land]))
+    minor, major, index_lines = [], [], []
+    for lv in np.arange(math.ceil(lo / CI) * CI, hi, CI):
+        for c in measure.find_contours(hs, lv, mask=cmask):
+            if len(c) < 8:
+                continue
+            ls = LineString(c[:, ::-1]).simplify(0.55)
+            pts = list(ls.coords)
+            if len(pts) < 2 or ls.length < 14:
+                continue
+            if lv % INDEX == 0:
+                major.append(line_path(pts)); index_lines.append((lv, ls))
+            else:
+                minor.append(line_path(pts))
+
+    land_d = mask_path(ground_m)
+    rock_d = mask_path(rock, 1.4, 0.8, 14)
+    shallow_d = mask_path(cls == SHALLOW, 1.2, 0.7, 14)
+    wetline_d = mask_path(cls >= SHALLOW, 1.2, 0.7, 14)
+
+    # ---- symbols and labels
+    boxes = Boxes(W, H)
+    sym, txt = [], []
+    zm = R.ZMETA.get(m['id'], {})
+    cap = R.zone_cap(zm, z.markers)
+    places = [lb for k, lb, _, _ in items if k == 'lb' and lb.get('kind') in ('district', 'building', 'region')
+              and lb['name'].strip().lower() != m['title'].strip().lower()]
+    place_names = [p['name'].lower() for p in places]
+
+    def mentions(text):
+        t = (text or '').lower()
+        return {p for p in place_names if p in t}
+
+    def lv_of(mk):
+        return R.lvtext(R.lvrange(mk))
+
+    def is_out(mk):
+        r = R.lvrange(mk)
+        return bool(cap and r and r[1] > cap)
+
+    pos = {}
+    for k, it, u, v in items:
+        pos[id(it)] = S(u, v)
+
+    # exits first: they matter most for finding your way
+    exits = [(it, *pos[id(it)]) for k, it, _, _ in items if (k == 'lb' and it.get('kind') == 'exit') or (k == 'mk' and it.get('toMap'))]
+    seen = []
+    for it, X, Y in exits:
+        name, tele = R.exit_label(it)
+        dest = re.sub(r'^(to|into)\s+', '', name, flags=re.I)
+        if any(dest == d and math.hypot(X - a, Y - b) < 200 for d, a, b in seen):
+            continue
+        seen.append((dest, X, Y))
+        X, Y = min(max(X, 22), W - 22), min(max(Y, 22), H - 22)
+        glyph = '★' if tele else ARROW.get(it.get('arrow') or it.get('direction') or '', '→')
+        sym.append(sym_disc(X, Y, C['exit'], 13, glyph, 15))
+        boxes.add((X - 15, Y - 15, X + 15, Y + 15))
+        side = ('left', 'below', 'above', 'right') if X > W * .8 else ('right', 'below', 'above', 'left')
+        txt.append(place_block(boxes, [(dest, 17, 'Bold', C['ink']), ('zone line', 12, 'Regular', C['sub'])], X, Y, 14, side))
+
+    # portals and Exodus spots
+    done_p = []
+    for k, it, _, _ in items:
+        if k != 'mk':
+            continue
+        pk = portal_kind(it)
+        if not pk:
+            continue
+        X, Y = pos[id(it)]
+        if any(p == pk and math.hypot(X - a, Y - b) < 30 for p, a, b in done_p):
+            continue
+        done_p.append((pk, X, Y))
+        colr, letter, label = R.PORTAL[pk]
+        sym.append(sym_disc(X, Y, colr, 13, letter, 14, ring=True))
+        boxes.add((X - 19, Y - 19, X + 19, Y + 19))
+        txt.append(place_block(boxes, [(label.replace('&amp;', '&'), 15, 'Bold', colr)], X, Y, 18))
+
+    # camps, with the named mobs that belong to them listed underneath (no lookup in a legend needed)
+    mks = [(it, *pos[id(it)]) for k, it, _, _ in items if k == 'mk' and not portal_kind(it) and not it.get('toMap')]
+    camps = [(it, X, Y) for it, X, Y in mks if R.CAT2GROUP.get(it.get('category')) == 'camp']
+    named = [(it, X, Y) for it, X, Y in mks if R.CAT2GROUP.get(it.get('category')) == 'named']
+    members = {id(c[0]): [] for c in camps}
+    loose = []
+    near_m = 250 * PX_PER_M        # within 250 m of the camp ...
+    far_m = 600 * PX_PER_M         # ... or within 600 m and described as being in the same place
+    for it, X, Y in named:
+        best = None
+        for c, cx, cy in camps:
+            d = math.hypot(X - cx, Y - cy)
+            same = c['name'].lower() in (it.get('note') or '').lower() or (mentions(it.get('note')) & mentions(c.get('note')))
+            if d < near_m or (same and d < far_m):
+                if best is None or d < best[0]:
+                    best = (d, c)
+        if best:
+            members[id(best[1])].append((it, X, Y))
+        else:
+            loose.append((it, X, Y))
+
+    for c, X, Y in camps:                  # small markers for named mobs that sit inside a camp
+        for it, mx, my in members[id(c)]:
+            sym.append(sym_diamond(mx, my, C['out'] if is_out(it) else C['named'], 5, bool(it.get('approximate'))))
+            boxes.add((mx - 5, my - 5, mx + 5, my + 5))
+    for c, X, Y in camps:
+        sym.append(sym_triangle(X, Y, C['camp']))
+        boxes.add((X - 11, Y - 11, X + 11, Y + 8))
+    for c, X, Y in camps:
+        lv = lv_of(c)
+        lines = [(c['name'] + (f'  {lv}' if lv else ''), 17, 'Bold', C['ink'])]
+        for it, _, _ in sorted(members[id(c)], key=lambda t: -(R.lvrange(t[0]) or (0, 0))[1]):
+            lv2 = lv_of(it)
+            o = is_out(it)
+            lines.append((it['name'] + (f' {lv2}' if lv2 else '') + (' !' if o else ''),
+                          14, 'SemiBold' if o else 'Regular', C['out'] if o else C['sub']))
+        txt.append(place_block(boxes, lines, X, Y, 12))
+
+    for it, X, Y in loose:
+        o = is_out(it)
+        sym.append(sym_diamond(X, Y, C['out'] if o else C['named'], 8, bool(it.get('approximate'))))
+        boxes.add((X - 9, Y - 9, X + 9, Y + 9))
+    for it, X, Y in loose:
+        lv = lv_of(it)
+        o = is_out(it)
+        txt.append(place_block(boxes, [(it['name'] + (f'  {lv}' if lv else '') + (' !' if o else ''),
+                                        15, 'Bold', C['out'] if o else C['named'])], X, Y, 9))
+
+    # NPCs, services and the rest
+    for it, X, Y in mks:
+        grp = R.CAT2GROUP.get(it.get('category'))
+        if grp in ('camp', 'named'):
+            continue
+        cat = it.get('category') or ''
+        if grp == 'npc':
+            sym.append(sym_square(X, Y, C['npc'])); lines = [(it['name'], 14, 'SemiBold', C['npc']), (cat.lower(), 12, 'Regular', C['sub'])]
+        elif grp == 'service':
+            sym.append(sym_square(X, Y, C['service'], 6))
+            nm = it['name'] if it['name'].lower() != cat.lower() else cat
+            lines = [(nm, 13, 'SemiBold', C['service'])] + ([(cat.lower(), 11, 'Regular', C['sub'])] if nm != cat else [])
+        elif cat in R.TRAVEL:
+            letter = z.letter.get(it.get('id'), '')
+            tele = cat == 'Teleporter'
+            sym.append(sym_disc(X, Y, R.TELE_COL if tele else C['travel'], 9, '★' if tele else (letter or '↕'), 11))
+            lines = [(R.tele_label(it) if tele else it['name'], 13, 'SemiBold', R.TELE_COL if tele else C['ink'])]
+        else:
+            sym.append(sym_square(X, Y, '#6b6b6b', 6)); lines = [(it['name'], 13, 'SemiBold', '#555')]
+        boxes.add((X - 8, Y - 8, X + 8, Y + 8))
+        txt.append(place_block(boxes, lines, X, Y, 8))
+
+    # place names: dark, larger, centred on the place; tried at a smaller size and nearby before squeezing in
+    for p in sorted(places, key=lambda p: -p.get('priority', 0)):
+        X, Y = pos[id(p)]
+        nm = p['name']
+        italic = '(' in nm
+        big = p.get('priority', 0) >= 70
+        for size in ((21, 18) if big else (17, 15)):
+            w = 'Italic' if italic else 'Bold'
+            bw = tw(nm, size, w)
+            ok = None
+            for dy in (0, size + 8, -size - 8, 2 * size + 10, -2 * size - 10):
+                b = (X - bw / 2, Y + dy - size, X + bw / 2, Y + dy + 4)
+                if boxes.free(b):
+                    ok = (dy, b); break
+            if ok:
+                break
+        if not ok:
+            ok = (0, (X - bw / 2, Y - size, X + bw / 2, Y + 4))
+        dy, b = ok
+        boxes.add(b)
+        txt.append(f'<text class="halo" x="{X:.0f}" y="{Y + dy:.0f}" {tattr(size, w)} text-anchor="middle" '
+                   f'fill="{C["label"]}" letter-spacing=".3">{escape(nm)}</text>')
+
+    # elevation labels along index contours, kept clear of everything else
+    clab = []
+    for lv, ls in sorted(index_lines, key=lambda t: -t[1].length):
+        if ls.length < 160:
+            continue
+        n_lab = max(1, int(ls.length // 700))
+        for k in range(n_lab):
+            d = ls.length * (k + .5) / n_lab
+            p = ls.interpolate(d); q = ls.interpolate(min(ls.length, d + 6)); q0 = ls.interpolate(max(0, d - 6))
+            ang = math.degrees(math.atan2(q.y - q0.y, q.x - q0.x))
+            if ang > 90: ang -= 180
+            if ang < -90: ang += 180
+            t = f'{lv:g}'
+            r = tw(t, 11, 'SemiBold') / 2 + 3
+            b = (p.x - r, p.y - r, p.x + r, p.y + r)
+            if not boxes.free(b, 1):
+                continue
+            boxes.add(b)
+            clab.append(f'<text class="halo" x="{p.x:.1f}" y="{p.y + 3.8:.1f}" {tattr(11, "SemiBold")} text-anchor="middle" '
+                        f'fill="{C["index"]}" transform="rotate({ang:.0f} {p.x:.1f} {p.y:.1f})">{t}</text>')
+
+    # ---- coordinate grid in game metres (world x runs up the page, world z across it)
+    grid_lines, grid_txt = [], []
+    corners = [pl.inv(u0 + a / s, v0 + b / s) for a, b in ((0, 0), (W, 0), (0, H), (W, H))]
+    xs = [c[0] for c in corners]; zs = [c[1] for c in corners]
+    for axis in ('x', 'z'):
+        lo_, hi_ = (min(xs), max(xs)) if axis == 'x' else (min(zs), max(zs))
+        olo, ohi = (min(zs), max(zs)) if axis == 'x' else (min(xs), max(xs))
+        for val in np.arange(math.ceil(lo_ / GRID_M) * GRID_M, hi_ + 1e-6, GRID_M):
+            p0 = S(*pl.fwd(val, olo) if axis == 'x' else pl.fwd(olo, val))
+            p1 = S(*pl.fwd(val, ohi) if axis == 'x' else pl.fwd(ohi, val))
+            grid_lines.append(f'M{p0[0]:.1f},{p0[1]:.1f}L{p1[0]:.1f},{p1[1]:.1f}')
+            t = f'{val:g}'
+            if abs(p1[1] - p0[1]) < abs(p1[0] - p0[0]):          # runs across: label left and right
+                y = (p0[1] + p1[1]) / 2
+                if 8 < y < H - 8:
+                    grid_txt.append(f'<text x="-8" y="{y + 4:.0f}" {tattr(12, "Regular")} text-anchor="end" fill="{C["gridtxt"]}">{t}</text>'
+                                    f'<text x="{W + 8}" y="{y + 4:.0f}" {tattr(12, "Regular")} fill="{C["gridtxt"]}">{t}</text>')
+            else:                                                 # runs up and down: label top and bottom
+                x = (p0[0] + p1[0]) / 2
+                if 14 < x < W - 14:
+                    grid_txt.append(f'<text x="{x:.0f}" y="-10" {tattr(12, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">{t}</text>'
+                                    f'<text x="{x:.0f}" y="{H + 22}" {tattr(12, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">{t}</text>')
+
+    # ---- key along the bottom
+    key_items = [('tri', C['camp'], 'Mob camp, with the named mobs found there'), ('dia', C['named'], 'Named mob'),
+                 ('dot', C['named'], 'Named mob in a camp (listed under the camp)'),
+                 ('dia', C['out'], 'Well above the zone’s level (!)'), ('sq', C['npc'], 'NPC / vendor'),
+                 ('sq', C['service'], 'Service (fishing, respawn point...)'), ('exit', C['exit'], 'Zone line'),
+                 ('port', R.PORTAL['wizard'][0], 'Portal or Exodus spot'),
+                 ('water', C['water'], 'Water (swimmable)'), ('shallow', C['shallow'], 'Shallow water (wade)'),
+                 ('rock', '', 'Cliffs and ground nobody can reach'), ('cont', '', f'Contours every {CI} m, labelled every {INDEX} m')]
+    KEY_COLS = 3
+    colw = (W + 2 * MARGIN - 80) / KEY_COLS
+    rows_n = math.ceil(len(key_items) / KEY_COLS)
+    key_top = TOP + H + 2 * MARGIN + 10
+    key_h = 70 + rows_n * 28 + 90
+    full_w, full_h = W + 2 * MARGIN, key_top + key_h
+
+    def key_sym(kind, colr, x, y):
+        return {'tri': sym_triangle(x, y, colr, 9), 'dia': sym_diamond(x, y, colr, 8), 'dot': sym_diamond(x, y, colr, 5),
+                'sq': sym_square(x, y, colr, 7), 'exit': sym_disc(x, y, colr, 10, '→', 12),
+                'port': sym_disc(x, y, colr, 9, 'W', 10, ring=True),
+                'water': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["water"]}" stroke="{C["water_line"]}"/>',
+                'shallow': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["shallow"]}" stroke="{C["water_line"]}" stroke-dasharray="3 2"/>',
+                'rock': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{C["rock"]}"/><rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="url(#xh)" stroke="{C["cliff"]}" stroke-width="1.6"/>',
+                'cont': f'<path d="M{x - 14},{y + 4}Q{x},{y - 10} {x + 14},{y + 4}" fill="none" stroke="{C["index"]}" stroke-width="1.3"/>'
+                        f'<path d="M{x - 14},{y + 9}Q{x},{y - 4} {x + 14},{y + 9}" fill="none" stroke="{C["contour"]}" stroke-width=".6"/>'}[kind]
+
+    # ---- assemble
+    o = []
+    a = o.append
+    a(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {full_w} {full_h}" width="{full_w}" height="{full_h}" font-family="{FAMILY}">')
+    a(f'<style>{fonts_css()} .halo{{paint-order:stroke;stroke:{C["halo"]};stroke-width:3.2px;stroke-linejoin:round}}</style>')
+    a('<defs><pattern id="xh" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
+      f'<path d="M0,0V9M0,0H9" stroke="{C["hatch"]}" stroke-width=".9" fill="none"/></pattern>'
+      f'<clipPath id="mapclip"><rect width="{W}" height="{H}"/></clipPath></defs>')
+    a(f'<rect width="100%" height="100%" fill="{C["paper"]}"/>')
+
+    # title block
+    title = m['title'].upper()
+    a(f'<text x="{full_w - MARGIN}" y="66" {tattr(46, "Bold")} text-anchor="end" fill="{C["ink"]}" letter-spacing="1">{escape(title)}</text>')
+    sub = f'Monsters & Memories · Topographic zone sheet · {GRID_M} m grid'
+    a(f'<text x="{full_w - MARGIN}" y="92" {tattr(14, "SemiBold")} text-anchor="end" fill="{C["sub"]}" letter-spacing="1">{escape(sub.upper())}</text>')
+    bits = []
+    if zm.get('mob_min') is not None:
+        bits.append(f"Mob levels {zm['mob_min']}–{zm['mob_max']}")
+    if zm.get('recommended'):
+        bits.append(f"Recommended {zm['recommended']}" + (' (est.)' if (zm.get('rec_source') or '').startswith('est') else ''))
+    pk = sorted({p['kind'] for p in zm.get('portals', [])}, key=list(R.PORTAL).index)
+    if pk:
+        bits.append('Portals: ' + ', '.join(R.PORTAL[k][2] for k in pk))
+    if bits:
+        a(f'<text x="{full_w - MARGIN}" y="116" {tattr(15, "SemiBold")} text-anchor="end" fill="{C["out"]}">{escape("   ·   ".join(bits))}</text>')
+    a(f'<text x="{MARGIN}" y="40" {tattr(12, "SemiBold")} fill="{C["sub"]}" letter-spacing="1">MNM TITAN · UNOFFICIAL FAN MAP</text>')
+    a(f'<text x="{MARGIN}" y="58" {tattr(12, "Regular")} fill="{C["sub"]}">True top-down view · heights from the MnM Atlas walk data</text>')
+
+    a(f'<g transform="translate({MARGIN},{TOP + MARGIN})">')
+    a(f'<g clip-path="url(#mapclip)">')
+    a(f'<rect width="{W}" height="{H}" fill="{C["water"]}"/>')
+    if land_d:
+        a(f'<path d="{land_d}" fill="{C["land"]}" fill-rule="evenodd"/>')
+    if rock_d:
+        a(f'<path d="{rock_d}" fill="{C["rock"]}" fill-rule="evenodd"/><path d="{rock_d}" fill="url(#xh)" fill-rule="evenodd"/>')
+    if shallow_d:
+        a(f'<path d="{shallow_d}" fill="{C["shallow"]}" fill-rule="evenodd"/>')
+        a(f'<path d="{shallow_d}" fill="none" stroke="{C["water_line"]}" stroke-width=".7" stroke-dasharray="4 3" opacity=".7"/>')
+    a(f'<image href="{shade_href}" width="{W}" height="{H}" preserveAspectRatio="none"/>')
+    a(f'<path d="{"".join(minor)}" fill="none" stroke="{C["contour"]}" stroke-width=".55" stroke-linejoin="round"/>')
+    a(f'<path d="{"".join(major)}" fill="none" stroke="{C["index"]}" stroke-width="1.15" stroke-linejoin="round"/>')
+    if rock_d:
+        a(f'<path d="{rock_d}" fill="none" stroke="{C["cliff"]}" stroke-width="2.4" stroke-linejoin="round"/>')
+    if wetline_d:
+        a(f'<path d="{wetline_d}" fill="none" stroke="{C["water_line"]}" stroke-width="1.3" stroke-linejoin="round"/>')
+    a(f'<path d="{"".join(grid_lines)}" stroke="{C["grid"]}" stroke-width=".8" fill="none" opacity=".45"/>')
+    a(''.join(clab))
+    a(''.join(sym))
+    a(''.join(txt))
+    a('</g>')
+    a(f'<rect width="{W}" height="{H}" fill="none" stroke="{C["ink"]}" stroke-width="2"/>')
+    a(''.join(grid_txt))
+    a(f'<text transform="translate({-46},{H / 2:.0f}) rotate(-90)" {tattr(12, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">world x (m) · north ↑</text>')
+    a(f'<text x="{W / 2:.0f}" y="-30" {tattr(12, "Regular")} text-anchor="middle" fill="{C["gridtxt"]}">world z (m)</text>')
+    a('</g>')
+
+    # bottom: north arrow, scale bar, notes, key, credits
+    ky = key_top
+    a(f'<g transform="translate({MARGIN + 30},{ky + 40})"><path d="M0,-30L9,6L0,0L-9,6Z" fill="{C["ink"]}"/>'
+      f'<text y="24" {tattr(13, "Bold")} text-anchor="middle" fill="{C["ink"]}">N</text></g>')
+    sb_m = 500
+    sb_w = sb_m * PX_PER_M
+    sx = full_w / 2 - sb_w / 2
+    a(f'<text x="{full_w / 2:.0f}" y="{ky + 14}" {tattr(13, "Bold")} text-anchor="middle" fill="{C["ink"]}">SCALE</text>')
+    for k in range(5):
+        a(f'<rect x="{sx + k * sb_w / 5:.1f}" y="{ky + 22}" width="{sb_w / 5:.1f}" height="7" fill="{C["ink"] if k % 2 == 0 else "#fff"}" stroke="{C["ink"]}"/>')
+        a(f'<text x="{sx + k * sb_w / 5:.1f}" y="{ky + 44}" {tattr(11, "Regular")} text-anchor="middle" fill="{C["ink"]}">{k * sb_m // 5}</text>')
+    a(f'<text x="{sx + sb_w:.1f}" y="{ky + 44}" {tattr(11, "Regular")} text-anchor="middle" fill="{C["ink"]}">{sb_m} m</text>')
+    a(f'<text x="{full_w / 2:.0f}" y="{ky + 64}" {tattr(12, "Regular")} text-anchor="middle" fill="{C["sub"]}">'
+      f'Contour interval {CI} m · index contours every {INDEX} m · elevations in metres (world y) · sea level about +5 m</text>')
+    a(f'<text x="{MARGIN}" y="{ky + 96}" {tattr(15, "Bold")} fill="{C["ink"]}">MAP KEY</text>')
+    for k, (kind, colr, label) in enumerate(key_items):
+        cx_ = MARGIN + 20 + (k % KEY_COLS) * colw
+        cy_ = ky + 120 + (k // KEY_COLS) * 28
+        a(key_sym(kind, colr, cx_, cy_))
+        a(f'<text x="{cx_ + 24:.0f}" y="{cy_ + 5:.0f}" {tattr(13, "Regular")} fill="{C["ink"]}">{escape(label)}</text>')
+    att = m.get('attribution') or {}
+    credit = R.footer_credit().replace('traced from', 'from')
+    if att.get('text'):
+        credit += f" {att['text'].rstrip('.')}."
+    stamp = R.DRAWN or datetime.date.today().isoformat()
+    a(f'<text x="{MARGIN}" y="{full_h - 22}" {tattr(12, "Regular")} fill="{C["sub"]}">{escape(credit)} '
+      f'Unofficial fan map, in the spirit of the classic EQ Atlas · data of {stamp}</text>')
+    a('</svg>')
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    fn = out_dir / f"{m['id']}.topo.svg"
+    svg = '\n'.join(o)
+    import xml.etree.ElementTree as ET
+    ET.fromstring(svg)
+    write_atomic(fn, svg, if_changed=True)
+    return fn, W, H, len(minor) + len(major)
+
+
+def main():
+    site, out = Path(sys.argv[1]), Path(sys.argv[2])
+    want = set(sys.argv[3:]) or {'vale-of-zintar'}
+    R.setup(out)
+    for m in R.rjson(site / 'data' / 'maps.json')['maps']:
+        if m['id'] in want:
+            r = render_topo(site, m, out / 'trial')
+            print(f"{m['id']}: " + (f'{r[0].name} map {r[1]}x{r[2]} px, {r[3]} contour lines' if r else 'skipped (trial covers single-level outdoor zones)'))
+
+
+if __name__ == '__main__':
+    main()

@@ -153,6 +153,21 @@ Builds only redo what changed: unchanged sheets keep their SVG, PNG and PDFs (ad
 `tools/topdf.py` to force them). Files are swapped in whole, so a server never shows a half-built page, and only
 one build or update runs at a time (`.build.lock`).
 
+### Topographic style (trial)
+
+`tools/topo.py` draws a second style of sheet: a true top-down plan in game metres with contour lines (every 5 m,
+labelled every 25 m), hill shading, a real coastline with shallow water, and labels that sit on the map with no
+boxes. Each camp lists the named mobs found there. The MnM Atlas draws its terrain at a slant, lifting each point
+up the page by its height, so this style drops that slant and moves every marker to match. Heights only exist for
+ground a player can reach, so cliffs and mountains are cross-hatched without contours.
+
+It is a trial for now and only covers single-floor outdoor zones. It isn't part of the build or the site yet:
+
+    .venv/bin/python tools/topo.py src/mnmatlas out vale-of-zintar
+    .venv/bin/python tools/topng.py out trial/vale-of-zintar.topo.svg
+
+The sheet lands in `out/trial/`. Its labels use Inter (SIL Open Font License, `fonts/OFL-Inter.txt`).
+
 ## Adding missing spots
 
 Put a `<zone-id>.json` file in `extras/` to add camps, teleporters or entrances that the source data doesn't
