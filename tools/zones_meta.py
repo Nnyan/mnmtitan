@@ -97,7 +97,8 @@ def main(site, out):
         z['links'] = sorted(next(iter(l - {z['id']})) for l in links if z['id'] in l)
     for z in zones.values():
         z.pop('_lv', None)
-    edges = [dict(a=sorted(l)[0], b=sorted(l)[1], boat=l in BOAT, planned=bool(l & PLANNED)) for l in links]
+    edges = [dict(a=sorted(l)[0], b=sorted(l)[1], boat=l in BOAT, planned=bool(l & PLANNED))
+             for l in sorted(links, key=sorted)]  # a fixed order, so unchanged data gives an identical overview
     out.mkdir(parents=True, exist_ok=True)
     write_atomic(out / 'zones.json', json.dumps(dict(zones=list(zones.values()), edges=edges), indent=1, ensure_ascii=False))
     for z in zones.values():
