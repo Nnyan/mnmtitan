@@ -7,7 +7,9 @@ units), and every marker is moved to match. Heights come from the walk grid, whi
 ground a player can reach; ground nobody can reach (cliff tops, mountains) has no heights and gets a soft,
 see-through made-up relief instead (rock_relief).
 
-Usage: python topo.py <mnmatlas dir> <out dir> [zone ...]      (writes <out>/trial/<zone>.topo.svg)
+Usage: python topo.py <mnmatlas dir> <out dir> [zone ...]      (trial: writes <out>/trial/<zone>.topo.svg, a preview and
+       one stand-alone file)
+       python topo.py <mnmatlas dir> <out dir> --site [zone ...]  (the build: every zone it can draw, to <out>/topo/)
 """
 import base64, io, math, os, re, sys, datetime
 from pathlib import Path
@@ -1318,8 +1320,24 @@ def render_topo(site, m, out_dir):
 
 
 def main():
-    site, out = Path(sys.argv[1]), Path(sys.argv[2])
-    want = set(sys.argv[3:]) or {'vale-of-zintar'}
+    args = [a_ for a_ in sys.argv[1:] if not a_.startswith('--')]
+    site, out = Path(args[0]), Path(args[1])
+    if '--site' in sys.argv:                     # the build: every zone this style can draw, into out/topo for site.py
+        R.setup(out)
+        want = set(args[2:])
+        (out / 'topo').mkdir(parents=True, exist_ok=True)
+        for m in R.rjson(site / 'data' / 'maps.json')['maps']:
+            if want and m['id'] not in want:
+                continue
+            try:
+                r = render_topo(site, m, out / 'topo')
+            except Exception as e:               # one zone's trouble must not stop the build; it keeps the classic map
+                print(f"{m['id']}: topographic sheet failed ({e.__class__.__name__}: {e})")
+                continue
+            if r:
+                print(f"{m['id']}: topographic sheet {r[1]}x{r[2]} px")
+        return
+    want = set(args[2:]) or {'vale-of-zintar'}
     R.setup(out)
     import json, shutil
     pv = out / 'trial' / 'preview'               # a ready-to-serve viewer: the page, every sheet, and the zone list

@@ -230,6 +230,7 @@ def build(a, cfg):
         sources.fetch_markers(offline=a.offline, log=say)
     py('zones_meta.py', SRC, OUT)
     py('render.py', SRC, OUT, *a.zones)
+    py('topo.py', SRC, OUT, '--site', *a.zones)   # topographic sheets: the zone pages of every zone this style can draw
     py('overview.py', SRC, OUT)
     if cfg['drops']:
         py('drops.py', SRC, OUT, *drops_flags(a, cfg))

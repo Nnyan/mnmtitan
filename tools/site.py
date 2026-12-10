@@ -4,6 +4,7 @@ layer menu, legend below the map), search and the item list.
 Everything is static and works from disk (file://) or any web server.  Usage: python site.py <out dir>
 """
 import json, re, time
+from urllib.parse import quote
 import sys
 from pathlib import Path
 from html import escape
@@ -397,6 +398,23 @@ def find_xy(idx, d):
     return f"{f['x']},{f['y']},named" if f else ''
 
 
+TOPO_TEMPLATE = Path(__file__).resolve().parent / 'topo-preview' / 'index.html'
+
+
+def topo_page(out, zid, zones, by_zone):
+    """A zone page in the topographic style: the topo viewer with this zone's sheet inside (works from disk too),
+    every zone in its zone list, the site search, and a link to the classic map (prints, PDFs)."""
+    svg = (out / 'topo' / f'{zid}.topo.svg').read_text(encoding='utf8')
+    zl = sorted(({'id': k, 'title': zones.get(k, {}).get('title', k)} for k in by_zone), key=lambda z: z['title'])
+    site_ = {'zone': zid, 'zones': zl, 'classic': f'{zid}-classic.html'}
+    embed = {'zones': zl, 'svg': {zid: svg}}
+    js = lambda o: json.dumps(o, ensure_ascii=False).replace('</', '<\\/')
+    title = zones.get(zid, {}).get('title', zid)
+    html = TOPO_TEMPLATE.read_text(encoding='utf8').replace('<title>Topographic zone maps</title>', f'<title>{escape(title)} · MnM Titan</title>', 1)
+    return html.replace('<script>{', f'<script>window.TOPO_SITE={js(site_)};window.TOPO_EMBED={js(embed)};</script>\n'
+                        f'<script src="search-index.js?v={STAMP}"></script>\n<script>{{', 1)
+
+
 def main(out):
     global OUT_DIR, ZONES_MENU
     out = OUT_DIR = Path(out)
@@ -411,6 +429,11 @@ def main(out):
     by_zone = {}
     for r in idx:
         by_zone.setdefault(r['zone'], []).append(r)
+    # zones with a topographic sheet (tools/topo.py --site): that sheet is the zone's page, the classic map stays one click away
+    TOPO = {zid for zid, sheets in by_zone.items() if len(sheets) == 1 and (out / 'topo' / f'{zid}.topo.svg').exists()}
+
+    def poi_link(zid, name):
+        return f'{zid}.html#poi={quote(name)}'
     page_of = {}
     for zid, sheets in by_zone.items():
         for i, r in enumerate(sheets):
@@ -431,14 +454,16 @@ def main(out):
                 lv = f" · {f['levels']}" if f.get('levels') else ''
                 sells = f.get('sells')
                 sells = ' '.join(sells) if isinstance(sells, list) else (sells or '')
-                S.append([f['kind'], f['name'], f"{r['title']}{floor} · {f['ref']}{lv}",
-                          f"{pg}.html#find={f['x']},{f['y']},{f.get('layer', '')}",
+                S.append([f['kind'], f['name'], f"{r['title']}{floor}" + ('' if zid in TOPO else f" · {f['ref']}") + lv,
+                          poi_link(zid, f['name']) if zid in TOPO else f"{pg}.html#find={f['x']},{f['y']},{f.get('layer', '')}",
                           ((f.get('note') or '')[:120] + ' ' + sells).strip()])
     for e in drops:
         where = []
         for d in e['droppers']:
             xy = find_xy(idx, d) if d.get('sheet') else ''
-            if xy:
+            if d.get('zone') in TOPO:
+                where.append([f"{d['mob']} — {d['zone_title']}{(' · ' + d['levels']) if d.get('levels') else ''}", poi_link(d['zone'], d['mob'])])
+            elif xy:
                 where.append([f"{d['mob']} — {d['zone_title']} {d['ref']}{(' · ' + d['levels']) if d.get('levels') else ''}",
                               f"{page_of.get(d['sheet'], d['zone'])}.html#find={xy}"])
         kind = 'Item' if e['kind'] == 'gear' else 'Material'
@@ -473,6 +498,8 @@ def main(out):
         ZONES_MENU = zones_menu(zones, by_zone, zid)
         for r in sheets:
             name = page_of[Path(r['file']).stem]
+            if zid in TOPO:
+                name = f'{zid}-classic'
             tabs = ''.join(f'<a class="{"on" if t is r else ""}" href="{page_of[Path(t["file"]).stem]}.html">'
                            f'{escape(t["level_title"] or t["level"] or "Map")}</a>' for t in sheets) if len(sheets) > 1 else ''
             meta = []
@@ -482,18 +509,21 @@ def main(out):
                 meta.append(f"mobs {z['mob_min']}–{z['mob_max']}")
             svg_text = inline_svg(out / r['file'], r.get('crop'))
             bar = (f'<div class="bar"><h1>{escape(r["title"])}</h1><span class="meta">{" · ".join(meta)} {pills(z)}</span>'
+                   + (f'<a class="btn noprint" href="{zid}.html">Topographic map</a>' if zid in TOPO else '')
                    + (f'<span class="tabs">{tabs}</span>' if tabs else '') + '</div>')
             legend = legend_html(r['legend']) if r.get('legend') else ''
             body = (bar + f'<div id="view"{" data-legend=1" if legend else ""}>{svg_text}</div>'
                     + (f'<p class="hint noprint" style="text-align:center;margin:4px">Legend below ↓</p>' if legend else '')
                     + legend + f'<p class="credit">{WIKI_CREDIT} Unofficial fan map.</p>')
             write_atomic(out / f'{name}.html', page(r['title'], layers_menu(svg_text) + map_tools(Path(r['file']).stem), body, viewer=True))
+        if zid in TOPO:
+            write_atomic(out / f'{zid}.html', topo_page(out, zid, zones, by_zone))
 
     # ---- items page
     ZONES_MENU = zones_menu(zones, by_zone)
     rows = []
     for e in drops:
-        ds = '<br>'.join(f'<a href="{page_of.get(d["sheet"], d["zone"])}.html#find={find_xy(idx, d)}">{escape(d["mob"])}</a> '
+        ds = '<br>'.join(f'<a href="{poi_link(d["zone"], d["mob"]) if d.get("zone") in TOPO else page_of.get(d["sheet"], d["zone"]) + ".html#find=" + find_xy(idx, d)}">{escape(d["mob"])}</a> '
                          f'<span class="hint">{escape(d["zone_title"])} {d["ref"]}</span>' for d in e['droppers'] if d.get('sheet'))
         also = ' '.join(f'<a class="hint" href="{escape(safe_url(l["url"]))}" title="{escape(l.get("name") or l["source"])}">[{escape(l["source"])}]</a>'
                         for l in e.get('links', [])[1:])

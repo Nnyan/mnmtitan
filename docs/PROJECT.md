@@ -130,8 +130,23 @@ allow it, add it to `sources.json` as well.
 5 m (labelled every 25 m), soft hill shading, a real coastline and shallow water, labels without boxes, and
 switchable layers.
 
-**Status.** It is a trial. It covers only single-floor outdoor zones, and is tuned on **Vale of Zintar** (desert)
-and checked on **Shaded Dunes**. It is **not** part of `build.py` or the site yet.
+**Status.** It is **the live zone page** for every zone it can draw: the single-floor outdoor zones whose walk grid
+is a raster. That is 10 zones as of 2026-12-10: Evershade Weald, Faelindral, Glass Flats, Great Cavern Sea,
+Keeper's Bight, Scarwood, Shaded Dunes, Shallow Shoals, Sungreet Strand and Vale of Zintar.
+* It was tuned on Vale of Zintar (desert).
+* Cities, dungeons and multi-floor zones keep the classic hand-drawn page.
+
+How it fits into the build and site:
+* `build.py` runs `topo.py SRC OUT --site [zones]` right after `render.py`, which writes `out/topo/<zone>.topo.svg`.
+  A zone that fails is reported and keeps its classic page; the build goes on.
+* `site.py` then writes `<zone>.html` as the topographic viewer, using `topo_page()` with
+  `tools/topo-preview/index.html` as the template. The sheet is embedded, so the page works from disk too. The
+  template has:
+  * `window.TOPO_SITE`, which gives the zone list of every zone, a home link and a "Classic map" link;
+  * the site search box, which reads `search-index.js`.
+* The classic page moves to `<zone>-classic.html`, which keeps the PNG, PDF and print downloads and links back.
+* Search results and the item list link to topo zones as `<zone>.html#poi=<name>`. The viewer opens at that point
+  of interest and shows its popup.
 
 ### Running it
 
@@ -370,7 +385,13 @@ This feedback came from several rounds on the Vale of Zintar topo sheet. Keep to
    * Add biomes to `BIOME` and `TINTS`/`ROCK_TINTS`.
    * Try every single-floor outdoor zone.
    * Multi-floor zones and dungeons aren't supported.
-3. **Bring the topo style into the build and site** (for example as a style switch on zone pages), once the owner
+3. **Done (2026-12-10): the topo style is the zone page for the 10 zones it can draw.** Next steps:
+   * **Cities and multi-floor dungeons.** Bring the same viewer to them: either a topo sheet per floor (needs
+     multi-level support in `render_topo`), or legend metadata added to the classic sheets.
+   * **Vector-format zones.** Night Harbor, Caves of Irem and Glinting Hollow have one floor but a vector walk grid.
+   * **PNG/PDF exports** of the topo sheets.
+
+   Earlier note: **Bring the topo style into the build and site** (for example as a style switch on zone pages), once the owner
    approves the look. Reuse the viewer (cards, level colours) from `tools/topo-preview/index.html`, which reads the embedded legend
    data. The main hand-drawn site (`site.py`) still shows its legend as a section below the map; the owner wants
    one consistent template.

@@ -61,11 +61,20 @@ ul.ml{list-style:none;margin:0;padding:0}ul.ml ul{list-style:none;margin:0;paddi
 .lone{margin-top:.6em}
 .empty{color:var(--sub);font-style:italic}
 .credit{color:var(--sub);font-size:.75em;margin-top:1.2em}
-@media(max-width:700px){h1{display:none}.card{left:0;right:0;bottom:0;top:auto;width:auto;max-height:55%;border-radius:12px 12px 0 0}}
+#home{font-weight:700;font-size:16px;color:var(--ink);text-decoration:none;white-space:nowrap;margin-right:4px}#home[hidden]{display:none}
+.lnk{font-size:14px;color:var(--sub);text-decoration:none;white-space:nowrap;padding:0 4px}.lnk:hover{text-decoration:underline}.lnk[hidden]{display:none}
+.srch{position:relative}.srch[hidden]{display:none}
+#q{font:inherit;font-size:15px;min-height:38px;width:260px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--btn);color:inherit}
+#res{position:absolute;top:44px;left:0;width:min(460px,90vw);max-height:70vh;overflow:auto;background:var(--bar);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px #0004;z-index:6}
+#res[hidden]{display:none}#res a{display:block;padding:6px 12px;color:inherit;text-decoration:none;border-bottom:1px solid var(--line)}
+#res a:hover,#res a.on{background:var(--hov)}#res i{font-style:normal;font-size:12px;color:var(--sub);display:inline-block;min-width:5.5em}#res small{display:block;color:var(--sub);font-size:12.5px}
+@media(max-width:700px){#q{width:150px}h1{display:none}.card{left:0;right:0;bottom:0;top:auto;width:auto;max-height:55%;border-radius:12px 12px 0 0}}
 </style></head><body>
-<header><h1>Topographic zone maps</h1>
+<header><h1 id="ttl">Topographic zone maps</h1><a id="home" href="index.html" hidden>MnM Titan</a>
 <select id="zone" aria-label="Zone"><option value="vale-of-zintar">Vale of Zintar</option><option value="shaded-dunes">Shaded Dunes</option></select>
+<div class="srch" id="srch" hidden><input id="q" type="search" placeholder="Search mobs, NPCs, items…" aria-label="Search" autocomplete="off"><div id="res" hidden></div></div>
 <span class="sp"></span>
+<a id="classic" class="lnk" hidden>Classic map</a>
 <button data-card="lay" aria-expanded="false" aria-controls="lay">Layers</button>
 <button data-card="leg" aria-expanded="false" aria-controls="leg">Legend</button>
 <button data-card="mob" aria-expanded="false" aria-controls="mob">Mobs</button>
@@ -160,7 +169,7 @@ v.addEventListener('pointerleave',()=>tip.hidden=true);
 let down=null;v.addEventListener('pointerdown',e=>{down={x:e.clientX,y:e.clientY};tip.hidden=true});
 v.addEventListener('pointerup',e=>{if(down&&e.pointerType!=='mouse'&&Math.hypot(e.clientX-down.x,e.clientY-down.y)<6)showTip(e.clientX,e.clientY,nearPoi(e.clientX,e.clientY,26));down=null});
 /* loading */
-async function load(z){store('topo-zone',z);msg.hidden=false;msg.textContent='Loading map…';
+async function load(z){if(!window.TOPO_SITE)store('topo-zone',z);msg.hidden=false;msg.textContent='Loading map…';
  try{const t=window.TOPO_EMBED?TOPO_EMBED.svg[z]:await (await fetch(z+'.svg')).text();s?.remove();v.insertAdjacentHTML('afterbegin',t);s=v.querySelector('svg');
   const md=s.querySelector('#topo-legend');L=md?JSON.parse(md.textContent):null;
   const mv=s.getAttribute('data-map-view'),vb=(L&&mv?mv:s.getAttribute('viewBox')).split(/\s+/).map(Number);
@@ -168,12 +177,34 @@ async function load(z){store('topo-zone',z);msg.hidden=false;msg.textContent='Lo
   s.removeAttribute('width');s.removeAttribute('height');s.setAttribute('preserveAspectRatio','xMidYMid meet');
   document.title=(L?L.title+' · ':'')+'Topographic zone maps';legend();mobs();fit();msg.hidden=true;
  }catch(e){msg.textContent='The map could not be loaded.'}}
-const sel=$('zone');
-sel.onchange=()=>{location.hash=sel.value;load(sel.value)};
-const fromHash=()=>{const h=location.hash.slice(1);if([...sel.options].some(o=>o.value===h)&&h!==sel.value){sel.value=h;load(h)}};
-(async()=>{try{const zs=window.TOPO_EMBED?TOPO_EMBED.zones:await (await fetch('zones.json')).json();if(zs.length)sel.innerHTML=zs.map(z=>`<option value="${esc(z.id)}">${esc(z.title)}</option>`).join('')}catch(e){}
- const h0=location.hash.slice(1)||store('topo-zone');if([...sel.options].some(o=>o.value===h0))sel.value=h0;load(sel.value)})();
-addEventListener('hashchange',fromHash);
+const sel=$('zone'),SITE=window.TOPO_SITE;
+/* #poi=<name>: open the map at that point of interest (links from search and the item list) */
+function poiFromHash(){const m=location.hash.match(/^#poi=(.*)$/);if(!m||!L)return;const n=decodeURIComponent(m[1]).toLowerCase();
+ const q=L.pois.find(q=>q[2].toLowerCase()===n)||L.pois.find(q=>q[2].toLowerCase().includes(n));if(!q)return;
+ goTo([q[0],q[1]]);const r=v.getBoundingClientRect();showTip(r.left+r.width/2,r.top+r.height/2,q)}
+if(SITE){   /* a page of the MnM Titan site: one zone per page, the zone list covers every zone */
+ $('ttl').hidden=true;$('home').hidden=false;$('classic').hidden=!SITE.classic;if(SITE.classic)$('classic').href=SITE.classic;
+ sel.innerHTML=SITE.zones.map(z=>`<option value="${esc(z.id)}"${z.id===SITE.zone?' selected':''}>${esc(z.title)}</option>`).join('');
+ sel.onchange=()=>{location.href=sel.value+'.html'};
+ load(SITE.zone).then(poiFromHash);addEventListener('hashchange',poiFromHash);
+}else{
+ sel.onchange=()=>{location.hash=sel.value;load(sel.value)};
+ const fromHash=()=>{const h=location.hash.slice(1);if([...sel.options].some(o=>o.value===h)&&h!==sel.value){sel.value=h;load(h)}};
+ (async()=>{try{const zs=window.TOPO_EMBED?TOPO_EMBED.zones:await (await fetch('zones.json')).json();if(zs.length)sel.innerHTML=zs.map(z=>`<option value="${esc(z.id)}">${esc(z.title)}</option>`).join('')}catch(e){}
+  const h0=location.hash.slice(1)||store('topo-zone');if([...sel.options].some(o=>o.value===h0))sel.value=h0;load(sel.value)})();
+ addEventListener('hashchange',fromHash);
+}
+/* site search (the site's search-index.js, when it is loaded) */
+if(window.MNM_SEARCH){$('srch').hidden=false;const q=$('q'),res=$('res');
+ const run=()=>{const t=q.value.trim().toLowerCase();if(t.length<2){res.hidden=true;return}
+  const hits=[];for(const e of MNM_SEARCH){const nm=e[1].toLowerCase(),sc=nm.startsWith(t)?0:nm.includes(t)?1:(e[4]||'').toLowerCase().includes(t)?2:-1;if(sc>=0)hits.push([sc,e]);if(hits.length>400)break}
+  hits.sort((a,b)=>a[0]-b[0]||a[1][1].length-b[1][1].length);
+  res.innerHTML=hits.slice(0,30).map(([,e])=>`<a href="${esc(e[3])}"><i>${esc(e[0])}</i>${esc(e[1])}<small>${esc(e[2])}</small></a>`
+   +(e[5]||[]).map(w=>`<a href="${esc(w[1])}" style="padding-left:2.4em"><small>dropped by ${esc(w[0])}</small></a>`).join('')).join('')||'<a><small>Nothing found.</small></a>';res.hidden=false};
+ q.addEventListener('input',run);q.addEventListener('focus',run);
+ document.addEventListener('click',e=>{if(!$('srch').contains(e.target))res.hidden=true});
+ addEventListener('keydown',e=>{if(e.key==='/'&&document.activeElement!==q){e.preventDefault();q.focus()}});
+}
 v.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.exp(e.deltaY*0.0015),e.clientX,e.clientY)},{passive:false});
 const ps=new Map();let pinch=0;
 v.addEventListener('pointerdown',e=>{e.preventDefault();ps.set(e.pointerId,{x:e.clientX,y:e.clientY});v.setPointerCapture(e.pointerId);v.classList.add('drag');

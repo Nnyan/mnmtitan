@@ -159,7 +159,13 @@ Builds only redo what changed: unchanged sheets keep their SVG, PNG and PDFs (ad
 `tools/topdf.py` to force them). Files are swapped in whole, so a server never shows a half-built page, and only
 one build or update runs at a time (`.build.lock`).
 
-### Topographic style (trial)
+### Topographic zone pages
+
+Every single-floor outdoor zone (10 so far) opens in the topographic style described below. Its classic hand-drawn
+map, with the PNG, PDF and print downloads, is one click away under **Classic map**. Cities, dungeons and
+multi-floor zones keep the classic page for now. The build draws these sheets itself (`topo.py --site`, into
+`out/topo/`).
+
 
 `tools/topo.py` draws a second style of sheet: a true top-down plan in game metres with contour lines (every 5 m,
 labelled every 25 m), hill shading, a real coastline with shallow water, and labels that sit on the map with no
@@ -179,7 +185,7 @@ are dropped as marks in the art. A zone can also have hand-drawn additions in
 `extras/<zone>.topo.json`: mob areas built from written descriptions (the walkable ground near named places) and
 cliffs where other sources disagree with the walk data, each with its source and a credit that goes on the sheet.
 
-It is a trial for now and only covers single-floor outdoor zones. It isn't part of the build or the site yet:
+To draw sheets by hand for a look before a build (they land in `out/trial/`, with a preview):
 
     .venv/bin/python tools/topo.py src/mnmatlas out vale-of-zintar
     .venv/bin/python tools/topng.py out trial/vale-of-zintar.topo.svg
