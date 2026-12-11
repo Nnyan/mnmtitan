@@ -11,21 +11,22 @@
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0}
 body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.4 Inter,"Segoe UI",Helvetica,Arial,sans-serif}
-header{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 10px;background:var(--bar);border-bottom:1px solid var(--line);position:relative;z-index:5}
-h1{font-size:16px;margin:0 4px 0 0;font-weight:700;white-space:nowrap}
+header.tp{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 10px;background:var(--bar);border-bottom:1px solid var(--line);position:relative;z-index:5}
+header.tp h1{font-size:16px;margin:0 4px 0 0;font-weight:700;white-space:nowrap}
 .sp{flex:1}
-select,button{font:inherit;font-size:15px;min-height:38px;border:1px solid var(--line);border-radius:8px;background:var(--btn);color:inherit;cursor:pointer;padding:0 12px}
-button.z{font-size:18px;min-width:42px;padding:0}
+header.tp :is(select,button),.ch button{font:inherit;font-size:15px;min-height:38px;border:1px solid var(--line);border-radius:8px;background:var(--btn);color:inherit;cursor:pointer;padding:0 12px}
+header.tp button.z{font-size:18px;min-width:42px;padding:0}
 button[aria-expanded=true]{background:var(--ink);color:var(--bar);border-color:var(--ink)}
 :is(select,button,input):focus-visible{outline:2px solid #3e63ad;outline-offset:2px}
 main{flex:1;position:relative;min-height:0}
 #view{position:absolute;inset:0;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;background:var(--bg)}
-#view.drag{cursor:grabbing}#view ::selection{background:transparent}
+#view .zl{cursor:pointer}#view:not(.drag) .zl:hover text{text-decoration:underline}#view.drag{cursor:grabbing}#view ::selection{background:transparent}
 #view>svg{position:absolute;inset:0;width:100%;height:100%;display:block}
 #view.split :is(#sheet-title,#sheet-key,.sheet-margin){display:none}
 #view.far :is(.T-lab,.gn){display:none}#view.far .T-over{display:inline}
 #tip{position:absolute;z-index:3;pointer-events:none;background:var(--bar);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:5px 9px;box-shadow:0 4px 14px #0003;font-size:14px;line-height:1.3;max-width:260px}
 #tip[hidden]{display:none}#tip b{display:block;font-size:14.5px}#tip span{color:var(--sub);font-size:12.5px}
+#wchip{position:absolute;left:14px;bottom:14px;z-index:3;background:#22201c;color:#fff;font-weight:600;padding:7px 16px;border-radius:20px;box-shadow:0 4px 14px #0004;text-decoration:none;white-space:nowrap}#wchip:hover{background:#000}#wchip[hidden]{display:none}
 #msg{position:absolute;inset:0;display:grid;place-items:center;font-size:16px;pointer-events:none}#msg[hidden]{display:none}
 @keyframes ping{0%{opacity:1;stroke-width:6}100%{opacity:0;stroke-width:1}}
 .ping{fill:none;stroke:#d92d20;animation:ping 1.2s ease-out 2}
@@ -47,7 +48,7 @@ dl.info{display:grid;grid-template-columns:auto 1fr;gap:.1em .8em;margin:0;font-
 .bands{display:flex;flex-wrap:wrap;gap:.35em .9em}
 .bd{display:flex;align-items:center;gap:.4em;font-size:.92em;white-space:nowrap}.bd i{width:1.1em;height:1.1em;border-radius:3px;flex:none}
 .scale{display:flex;align-items:flex-end;gap:.5em}
-.bar{height:.45em;border:1.5px solid var(--ink);background:repeating-linear-gradient(90deg,var(--ink) 0 20%,transparent 20% 40%)}
+.sbar{height:.45em;border:1.5px solid var(--ink);background:repeating-linear-gradient(90deg,var(--ink) 0 20%,transparent 20% 40%)}
 .note{color:var(--sub);font-size:.82em;margin:.3em 0}
 .k{display:flex;align-items:center;gap:.55em;padding:.12em 0;font-size:.95em}.k svg{width:2.1em;height:1.4em;flex:none;overflow:visible}
 .filter{width:100%;font:inherit;font-size:.95em;padding:.4em .6em;border:1px solid var(--line);border-radius:8px;background:var(--btn);color:inherit;margin-bottom:.5em}
@@ -68,19 +69,17 @@ ul.ml{list-style:none;margin:0;padding:0}ul.ml ul{list-style:none;margin:0;paddi
 #res{position:absolute;top:44px;left:0;width:min(460px,90vw);max-height:70vh;overflow:auto;background:var(--bar);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px #0004;z-index:6}
 #res[hidden]{display:none}#res a{display:block;padding:6px 12px;color:inherit;text-decoration:none;border-bottom:1px solid var(--line)}
 #res a:hover,#res a.on{background:var(--hov)}#res i{font-style:normal;font-size:12px;color:var(--sub);display:inline-block;min-width:5.5em}#res small{display:block;color:var(--sub);font-size:12.5px}
-@media(max-width:700px){#q{width:150px}h1{display:none}.card{left:0;right:0;bottom:0;top:auto;width:auto;max-height:55%;border-radius:12px 12px 0 0}}
+@media(max-width:700px){#q{width:150px}header.tp h1{display:none}.card{left:0;right:0;bottom:0;top:auto;width:auto;max-height:55%;border-radius:12px 12px 0 0}}
 </style></head><body>
-<header><h1 id="ttl">Topographic zone maps</h1><a id="home" href="index.html" hidden>MnM Titan</a>
-<select id="zone" aria-label="Zone"><option value="vale-of-zintar">Vale of Zintar</option><option value="shaded-dunes">Shaded Dunes</option></select>
+<header class="tp"><h1 id="ttl">Topographic zone maps</h1><select id="zone" aria-label="Zone"><option value="vale-of-zintar">Vale of Zintar</option><option value="shaded-dunes">Shaded Dunes</option></select>
 <div class="srch" id="srch" hidden><input id="q" type="search" placeholder="Search mobs, NPCs, items…" aria-label="Search" autocomplete="off"><div id="res" hidden></div></div>
 <span class="sp"></span>
-<a id="classic" class="lnk" hidden>Classic map</a>
 <button data-card="lay" aria-expanded="false" aria-controls="lay">Layers</button>
 <button data-card="leg" aria-expanded="false" aria-controls="leg">Legend</button>
 <button data-card="mob" aria-expanded="false" aria-controls="mob">Mobs</button>
 <button class="z" id="zi" aria-label="Zoom in">+</button><button class="z" id="zo" aria-label="Zoom out">−</button><button id="zf">Fit</button></header>
 <main>
-<div id="view"><div id="msg">Loading map…</div></div><div id="tip" hidden></div>
+<div id="view"><div id="msg">Loading map…</div></div><div id="tip" hidden></div><a id="wchip" hidden>↗ World map</a>
 <section class="card" id="lay" hidden aria-label="Layers"><div class="ch"><b>Layers</b><button class="x" aria-label="Close">✕</button></div><div class="cb" id="layb"></div></section>
 <section class="card" id="leg" hidden aria-label="Legend"><div class="ch"><b>Legend</b><button class="lzo" aria-label="Smaller text">A−</button><button class="lzi" aria-label="Larger text">A+</button><button class="x" aria-label="Close">✕</button></div><div class="cb" id="legb"></div></section>
 <section class="card" id="mob" hidden aria-label="Mobs"><div class="ch"><b>Mobs</b><button class="lzo" aria-label="Smaller text">A−</button><button class="lzi" aria-label="Larger text">A+</button><button class="x" aria-label="Close">✕</button></div><div class="cb" id="mobb"></div></section>
@@ -118,7 +117,8 @@ const clamp=()=>{const r=ar();b.h=b.w/r;
  b.x=b.w>=H.w?H.x+(H.w-b.w)/2:Math.min(Math.max(b.x,H.x),H.x+H.w-b.w);
  b.y=b.h>=H.h?H.y+(H.h-b.h)/2:Math.min(Math.max(b.y,H.y),H.y+H.h-b.h)};
 const set=()=>{clamp();s&&s.setAttribute('viewBox',`${b.x} ${b.y} ${b.w} ${b.h}`);
- v.classList.toggle('far',!!(L&&L.far_label)&&v.clientWidth/b.w<0.9);scaleBar()};   /* small labels unreadable: show the big names */
+ v.classList.toggle('far',!!(L&&L.far_label)&&v.clientWidth/b.w<0.9);scaleBar();
+ const wc=$('wchip');if(wc&&window.TOPO_SITE){wc.href='index.html#from='+TOPO_SITE.zone;wc.hidden=b.w<Math.max(H.w,H.h*ar())*.98}};   /* fully zoomed out: offer the world map */   /* small labels unreadable: show the big names */
 const fit=()=>{const r=ar();b.w=Math.min(H.w,H.h*r);b.x=H.x+(H.w-b.w)/2;b.y=H.y+(H.h-b.w/r)/2;set()};
 const pt=(cx,cy)=>{const r=v.getBoundingClientRect();return{x:b.x+(cx-r.left)/r.width*b.w,y:b.y+(cy-r.top)/r.height*b.h}};
 const zoom=(f,cx,cy)=>{const r=v.getBoundingClientRect();if(cx==null){cx=r.left+r.width/2;cy=r.top+r.height/2}
@@ -136,7 +136,7 @@ function legend(){const lb=$('legb');if(!L){lb.innerHTML='<p class="empty">This 
  const bands=(L.bands||[]).length?`<h3>Mob levels (colour)</h3><div class="bands">${L.bands.map(x=>`<span class="bd"><i style="background:${x.col}"></i>${esc(x.label)}</span>`).join('')}</div>`:'';
  const key=L.key.map(g=>`<h3>${esc(g.group)}</h3>${g.items.map(i=>`<div class="k"><svg viewBox="-17 -12 34 24" aria-hidden="true">${i.svg}</svg><span>${esc(i.label)}</span></div>`).join('')}`).join('');
  lb.innerHTML=`<h2>${esc(L.title)}</h2>${info}${bands}
- <h3>Scale</h3><div class="scale"><div class="bar" id="sbar"></div><span id="slab"></span></div>${key}
+ <h3>Scale</h3><div class="scale"><div class="sbar" id="sbar"></div><span id="slab"></span></div>${key}
  <p class="note">${esc(L.notes)}</p><p class="credit">${esc(L.credit)}</p>`;scaleBar()}
 /* mobs card: a name, then each of its camps (colour = level, labelled by the nearest place), named mobs under their camp */
 const lvTip=e=>e.lv?` title="${esc(e.lv)}"`:'';
@@ -161,13 +161,19 @@ const tip=$('tip');
 function nearPoi(cx,cy,px){if(!L||!L.pois)return null;const p=pt(cx,cy),k=v.clientWidth/b.w,lim=px/k;let best=null,bd=lim;
  for(const q of L.pois){const d=Math.hypot(L.offset[0]+q[0]-p.x,L.offset[1]+q[1]-p.y);if(d<bd){bd=d;best=q}}return best}
 function showTip(cx,cy,q){if(!q){tip.hidden=true;return}const r=v.getBoundingClientRect();
- tip.innerHTML=`<b>${esc(q[2])}</b><span>${esc(q[3])}</span>`;tip.hidden=false;
+ tip.innerHTML=`<b>${esc(q[2])}</b><span>${esc(q[3])}${zoneHref(q[5])?' · click to open its map':''}</span>`;tip.hidden=false;
  let x=cx-r.left+14,y=cy-r.top+14;if(x+tip.offsetWidth>r.width-6)x=cx-r.left-tip.offsetWidth-12;if(y+tip.offsetHeight>r.height-6)y=cy-r.top-tip.offsetHeight-12;
  tip.style.left=x+'px';tip.style.top=y+'px'}
-v.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'&&!ps.size)showTip(e.clientX,e.clientY,nearPoi(e.clientX,e.clientY,14))});
+v.addEventListener('pointermove',e=>{if(e.pointerType!=='mouse'||ps.size)return;const z=zoneAt(e.clientX,e.clientY);
+ showTip(e.clientX,e.clientY,(z&&L.pois.find(q=>q[5]===z))||nearPoi(e.clientX,e.clientY,14))});
 v.addEventListener('pointerleave',()=>tip.hidden=true);
 let down=null;v.addEventListener('pointerdown',e=>{down={x:e.clientX,y:e.clientY};tip.hidden=true});
-v.addEventListener('pointerup',e=>{if(down&&e.pointerType!=='mouse'&&Math.hypot(e.clientX-down.x,e.clientY-down.y)<6)showTip(e.clientX,e.clientY,nearPoi(e.clientX,e.clientY,26));down=null});
+/* zone lines link to the map of the zone they lead to: click (or tap) the symbol or its name */
+function zoneHref(z){if(!z)return null;if(SITE)return SITE.zones.some(o=>o.id===z)?z+'.html':null;return [...sel.options].some(o=>o.value===z)?'#'+z:null}
+function zoneAt(cx,cy){const el=document.elementFromPoint(cx,cy)?.closest('[data-zone]');return el&&v.contains(el)?el.dataset.zone:null}
+v.addEventListener('pointerup',e=>{const tap=down&&Math.hypot(e.clientX-down.x,e.clientY-down.y)<6;down=null;if(!tap||ps.size>1)return;
+ const h=zoneHref(zoneAt(e.clientX,e.clientY));if(h){location.href=h;return}
+ if(e.pointerType!=='mouse')showTip(e.clientX,e.clientY,nearPoi(e.clientX,e.clientY,26))});
 /* loading */
 async function load(z){if(!window.TOPO_SITE)store('topo-zone',z);msg.hidden=false;msg.textContent='Loading map…';
  try{const t=window.TOPO_EMBED?TOPO_EMBED.svg[z]:await (await fetch(z+'.svg')).text();s?.remove();v.insertAdjacentHTML('afterbegin',t);s=v.querySelector('svg');
@@ -183,9 +189,8 @@ function poiFromHash(){const m=location.hash.match(/^#poi=(.*)$/);if(!m||!L)retu
  const q=L.pois.find(q=>q[2].toLowerCase()===n)||L.pois.find(q=>q[2].toLowerCase().includes(n));if(!q)return;
  goTo([q[0],q[1]]);const r=v.getBoundingClientRect();showTip(r.left+r.width/2,r.top+r.height/2,q)}
 if(SITE){   /* a page of the MnM Titan site: one zone per page, the zone list covers every zone */
- $('ttl').hidden=true;$('home').hidden=false;$('classic').hidden=!SITE.classic;if(SITE.classic)$('classic').href=SITE.classic;
- sel.innerHTML=SITE.zones.map(z=>`<option value="${esc(z.id)}"${z.id===SITE.zone?' selected':''}>${esc(z.title)}</option>`).join('');
- sel.onchange=()=>{location.href=sel.value+'.html'};
+ if(sel){sel.innerHTML=SITE.zones.map(z=>`<option value="${esc(z.id)}"${z.id===SITE.zone?' selected':''}>${esc(z.title)}</option>`).join('');
+  sel.onchange=()=>{location.href=sel.value+'.html'}}
  load(SITE.zone).then(poiFromHash);addEventListener('hashchange',poiFromHash);
 }else{
  sel.onchange=()=>{location.hash=sel.value;load(sel.value)};
@@ -195,7 +200,7 @@ if(SITE){   /* a page of the MnM Titan site: one zone per page, the zone list co
  addEventListener('hashchange',fromHash);
 }
 /* site search (the site's search-index.js, when it is loaded) */
-if(window.MNM_SEARCH){$('srch').hidden=false;const q=$('q'),res=$('res');
+if(window.MNM_SEARCH&&$('q')){$('srch').hidden=false;const q=$('q'),res=$('res');
  const run=()=>{const t=q.value.trim().toLowerCase();if(t.length<2){res.hidden=true;return}
   const hits=[];for(const e of MNM_SEARCH){const nm=e[1].toLowerCase(),sc=nm.startsWith(t)?0:nm.includes(t)?1:(e[4]||'').toLowerCase().includes(t)?2:-1;if(sc>=0)hits.push([sc,e]);if(hits.length>400)break}
   hits.sort((a,b)=>a[0]-b[0]||a[1][1].length-b[1][1].length);
@@ -218,5 +223,5 @@ v.addEventListener('pointerup',up);v.addEventListener('pointercancel',up);
 v.addEventListener('dblclick',e=>zoom(e.shiftKey?1.6:0.6,e.clientX,e.clientY));
 $('zi').onclick=()=>zoom(0.7);$('zo').onclick=()=>zoom(1.43);$('zf').onclick=fit;
 addEventListener('keydown',e=>{if(/SELECT|INPUT/.test(e.target.tagName))return;if(e.key=='+'||e.key=='=')zoom(0.7);else if(e.key=='-')zoom(1.43);else if(e.key=='0')fit()});
-let vw=0;new ResizeObserver(()=>{if(!s){vw=v.clientWidth;return}if(!vw)fit();else{b.w*=v.clientWidth/vw;set()}vw=v.clientWidth}).observe(v);
+let vw=0;new ResizeObserver(()=>{if(s&&vw){b.w*=v.clientWidth/vw;set()}vw=v.clientWidth}).observe(v);   /* load() fits; later resizes keep the view */
 }</script></body></html>

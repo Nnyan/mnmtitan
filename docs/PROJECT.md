@@ -95,6 +95,25 @@ out/   (ignored)         everything built: zone pages, SVG, PNG, PDF, out/trial 
 6. Writes the site pages (`site.py`).
 7. Exports PNGs and PDFs (`topng.py`, `topdf.py`).
 
+**Site pages share one header and zone title bar** (`site.header_html`, `site.zone_bar`, styles in
+`site.HEAD_CSS`): brand, Zones menu, World map, Items, search, then the page's own buttons, zoom and Download. Zone
+pages with both styles carry a Topographic / Classic switch at the right of the title bar, so switching moves
+nothing. `topo_page` swaps the topo template's own header (`header.tp`, kept for the standalone trial) for these.
+
+**World map (home page).** `overview.py` marks the map area (`data-map-view`, the two panels) and the sheet's title
+and key (`#sheet-title`, `#sheet-key`, `.sheet-margin`), which the page hides. The key and port lists are written to
+`out/overview-key.json` and shown in a steady side panel (`aside.wkey`; a Key button opens it on phones). The site
+viewer's cover mode (`#view data-fit="cover"`) fills the window from the top, zooms out no further than the whole
+map and never pans off it. `index.html#from=<zone>` outlines that zone in red and centres on it: the header's World
+map link and the "World map" button that appears on a fully zoomed-out zone map both go there.
+
+**Zone theme colours.** `zones_meta.THEME` gives each zone a light colour (`theme(zid)`; unlisted zones get one from
+their id). The world map fills each zone shape and card with it (edge: `shade(colour, .5)`); topo sheets blend it
+into the low ground tints (70/55/25 % on the first three stops). Desert zones (`DESERT`) keep their sand palette.
+
+**Shallows.** `render.wet_grid` is shared by both styles: walkable ground below the surface of the water next to it
+is shallow water, not land (the walk grid only flags water as swimmable once it's 2.5 m deep).
+
 Only what changed is redrawn. Files are swapped in whole. `.build.lock` stops two builds running at once.
 
 Atlas data in brief:
@@ -225,6 +244,13 @@ edge, not a white box (the `.soft` class).
 **Hover popup.** The legend data has `pois` (x, y, name, description, kind) for every point of interest. Hovering
 (or tapping, on a touch screen) near one shows a small popup with its name and type.
 
+**Zone-line links.** Clicking (or tapping) a zone line's symbol or name opens the map of the zone it leads to, at
+every zoom. `render.exit_zone()` finds the zone: the marker's `toMap`, else the mapped zone whose title is in the
+exit's text (longest match). On topo sheets the symbol and both labels are wrapped in `<g class="zl"
+data-zone="<id>">`, exit entries in `pois` carry the id as a sixth field, and the viewer navigates on a click that
+didn't move (a drag never does). Classic sheets wrap the exit callout in `<a class="zl" href="<id>.html">`, which
+the classic viewer already follows. Portals, boat routes and exits to unmapped zones stay plain.
+
 **Landmarks.**
 * Place names with atlas priority under 70 (towers, caves, statues, wrecks, the Wizard Pyramid Chamber...) get a
   survey-point marker (a ring with a dot) at their spot, with the name beside it, so the name points at something.
@@ -353,6 +379,13 @@ This feedback came from several rounds on the Vale of Zintar topo sheet. Keep to
     interest. Hovering a point of interest shows its name in a small popup.
   * Every name must point at something on the map (hence the landmark markers).
   * These settings are the template for every map: no per-zone tweaking.
+* **Consistent pages.** Switching between the topographic and classic map of a zone must not move the header or
+  title bar. Every page uses the same header.
+* **World map.** Fills the window like the zone maps (zooming out stops at the whole map), with the key in a steady
+  side panel. Colourful: each zone has a subtle theme colour, also used on its own map (deserts stay sand).
+* **Zooming out of a zone map does not jump to the world map** (too easy to trigger by accident); a World map button
+  appears instead, and the world map highlights the zone you came from.
+* Clicking an adjoining zone's name on a map opens that zone's map.
 * The owner once asked for "paths", and an attempt that drew walking routes from the wizard portal to every zone
   line was **wrong**. They meant terrain (the valley) and real roads. Ask, or show a draft, when a request is open
   to more than one reading.
@@ -361,7 +394,10 @@ This feedback came from several rounds on the Vale of Zintar topo sheet. Keep to
 
 | Commit | What |
 |---|---|
-| (this) | Topo: big names and grid numbers when zoomed out, hover popups for points of interest, landmark markers, no white box behind grid numbers |
+| (this) | World map fills the window with a steady key panel, zone theme colours (world and topo maps), World map link and button, zone highlight |
+| 368132e | Same header and title bar on both map styles; shallows drawn as water on classic maps |
+| e423d08 | Zone-line names on every map open the zone they lead to |
+| 24f35c7 | Topo: big names and grid numbers when zoomed out, hover popups for points of interest, landmark markers, no white box behind grid numbers |
 | 13ba8db | Topo viewer: map fills the window, grid numbers inside the edge, Layers/Legend/Mobs as compact cards, mobs coloured by level band, camps listed per camp under their name |
 | 54fc4f3 | Topo: one self-contained HTML file (`out/trial/topo-maps.html`) |
 | 0ba4d42 | Topo viewer: legend in its own panel, embedded legend data, preview folder written by topo.py |

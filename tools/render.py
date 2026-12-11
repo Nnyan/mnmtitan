@@ -88,6 +88,19 @@ def exit_name(n):
     return n if re.match(r'(to|from|into|up|down|exit)(?![a-z])', n, re.I) else 'to ' + n
 
 
+def exit_zone(it, dest, self_id):
+    """The zone a zone line or teleporter leads to (its id), from the marker's target or the zone named in its text."""
+    if it.get('toMap') in ZMETA and it['toMap'] != self_id:
+        return it['toMap']
+    norm = lambda t: ' ' + re.sub(r'[^a-z0-9]+', ' ', re.sub(r"['’]", '', t.lower())).strip() + ' '
+    d, best = norm(dest), ''
+    for zid, zm in ZMETA.items():
+        title = norm(re.sub(r'^the\s+', '', zm.get('title') or '', flags=re.I))
+        if zid != self_id and zm.get('mapped', True) and title.strip() and title in d and len(title) > len(norm(ZMETA.get(best, {}).get('title') or '')):
+            best = zid
+    return best or None
+
+
 def exit_label(src):
     """(text, is_teleporter) for an exit marker/label. Teleporter NPCs and pads say where they send you."""
     nm = src['name'].strip()
@@ -247,6 +260,30 @@ class Zone:
                 self.letter[x['toMarker']] = lab
 
 
+def wet_grid(meta, col, h, swim):
+    """Height, swimmable, known and shallow grids for a raster walk grid (rows = world z, columns = world x).
+    Walkable ground below the surface of the water next to it is shallow water, not land: the grid only flags water
+    as swimmable once it is 2.5 m deep, so beaches, sandbars and lake edges otherwise come out as dry land."""
+    nx, nz = meta['nx'], meta['nz']
+    Hg = np.full((nz, nx), np.nan, np.float32)
+    Hg[col // nx, col % nx] = h
+    Sg = np.zeros((nz, nx), bool)
+    Sg[col[swim] // nx, col[swim] % nx] = True
+    Dg = ~np.isnan(Hg)
+    # each body of water has its own surface level (the sea, a lake, the oasis)
+    lab, n = ndi.label(Sg)
+    if not n:
+        return Hg, Sg, Dg, np.zeros_like(Sg)
+    lvl = np.full(n + 1, np.nan, np.float32)
+    lvl[1:] = ndi.labeled_comprehension(Hg, lab, np.arange(1, n + 1), lambda v: np.percentile(v, 90), np.float32, np.nan)
+    _, (ri, ci) = ndi.distance_transform_edt(~Sg, return_indices=True)
+    near = lvl[lab[ri, ci]]
+    cand = Dg & ~Sg & (Hg < near - 0.1)
+    cl, _ = ndi.label(cand)
+    touch = np.unique(cl[ndi.binary_dilation(Sg) & cand])
+    return Hg, Sg, Dg, np.isin(cl, touch[touch > 0])
+
+
 def render_level(z: Zone, lvl, out_dir: Path):
     m, site = z.m, z.site
     lid = lvl['id']
@@ -267,8 +304,12 @@ def render_level(z: Zone, lvl, out_dir: Path):
         return None
     if sel.sum() < 50:
         return None
-    px, py, h, swim = g['px'][sel], g['py'][sel], g['h'][sel], g['swim'][sel]
     meta = g['meta']
+    swim_all = g['swim']
+    if meta.get('format') == 'raster' and 'col' in g:      # shallows count as water (see wet_grid)
+        shallow = wet_grid(meta, g['col'], g['h'], g['swim'])[3]
+        swim_all = swim_all | shallow[g['col'] // meta['nx'], g['col'] % meta['nx']]
+    px, py, h, swim = g['px'][sel], g['py'][sel], g['h'][sel], swim_all[sel]
     pr = (meta.get('projects') or [meta['project']])[names.index(lid) if meta.get('projects') and lid in names else 0]
     cellpx = meta['cell'] * max(math.hypot(pr['x'][0], pr['x'][2]), math.hypot(pr['y'][0], pr['y'][2]))
 
@@ -635,9 +676,14 @@ def render_level(z: Zone, lvl, out_dir: Path):
         boxes.append((bx, by, bx + wdt, by + hgt))
         finds.append(dict(name=name, kind='Exit', x=e['x'], y=e['y'], ref=gridref(e['x'], e['y']), layer='exits'))
         ink = TELE_COL if tele else PAL['exit_ink']
+        zid = exit_zone(src, re.sub(r"^(to|into)\s+", "", name, flags=re.I), z.m["id"])
+        if zid:                                   # the callout opens the map of the zone it leads to
+            ex_svg.append(f'<a class="zl" href="{zid}.html"><title>Open the {escape(ZMETA[zid]["title"])} map</title>')
         ex_svg.append(f'<path class="L-exits" d="{rough.rect(bx, by, wdt, hgt, 6, seed=int(bx + by) % 50 + 1, amp=1.2)}" fill="{PAL["exit_fill"]}" '
           f'stroke="{ink}" stroke-width="2.2"/>')
         ex_svg.append(f'<text class="L-exits" x="{bx + wdt / 2:.0f}" y="{by + 21:.0f}" font-size="{size}" font-weight="700" text-anchor="middle" fill="{ink}">{escape(text)}</text>')
+        if zid:
+            ex_svg.append('</a>')
 
     # getting around: teleporters (teal star) and floor links (lettered, same letter on both floors)
     tr_svg = []

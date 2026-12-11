@@ -90,9 +90,12 @@ You can also skip the server and just open `out/index.html` straight from disk.
 
 ## Browsing
 
-`out/index.html` opens on the zone connection map: click any zone to open its map. The **Zones** menu in the
+`out/index.html` opens on the zone connection map (the world map): click any zone to open its map. It fills the
+window, each zone in its own colour, with the key and port destinations in a side panel. The **Zones** menu in the
 header lists every zone by type (cities, outdoor zones, dungeons) with its recommended level, and filters as you
-type.
+type. **World map** in the header goes back to it from any zone, centred on that zone and outlined in red; a fully
+zoomed-out zone map also shows a World map button. Zones with both map styles have a **Topographic / Classic**
+switch in the title bar.
 
 Each zone page shows the map as SVG, so it stays sharp at any zoom. The map fills the window and resizes with it.
 Scroll, pinch or double-click to zoom towards the pointer (shift-double-click zooms out), drag to pan, and use
@@ -195,7 +198,8 @@ folder (`python3 -m http.server`), or open `out/trial/topo-maps.html`, one file 
 works straight from disk. The map fills the window. **Layers**, **Legend** and **Mobs** open as small cards over it.
 Mobs are coloured by level band (the Legend shows the colours), and the Mobs card lists every camp under its name;
 click one to find it on the map. Zoomed out, the map shows big area, zone-line and landmark names instead of the
-small labels, and pointing at any marker shows its name in a popup. Project
+small labels, and pointing at any marker shows its name in a popup. Click a zone line's name to open that
+zone's map (this works on the classic maps too). Project
 notes for whoever works on this next (goals, history, sources, how it fits together) are in
 [`docs/PROJECT.md`](docs/PROJECT.md). Its labels use Inter (SIL Open Font License, `fonts/OFL-Inter.txt`).
 

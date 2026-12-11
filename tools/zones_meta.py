@@ -31,6 +31,41 @@ TITLES = {'night-harbor-sewers': 'Night Harbor Sewers', 'fields-of-the-lost': 'F
 EXTRA_LINKS = [('night-harbor', 'night-harbor-sewers'), ('night-harbor-sewers', 'underdocks'),
                ('scarwood', 'fields-of-the-lost'), ('rothold', 'fields-of-the-lost'),
                ('evershade-weald', 'faelindral')]
+# Each zone's theme colour: a light, quiet tint used for its shape on the world map and blended into the low ground
+# of its topographic map. Desert zones keep sand (on their maps the sand palette stays as it is).
+THEME = {
+    # surface
+    'keepers-bight': '#d6e7b4', 'evershade-weald': '#b9d8b6', 'sungreet-strand': '#e8e3a9', 'shallow-shoals': '#bfe2d8',
+    'scarwood': '#e4c8bc', 'glinting-hollow': '#d8cfe9', 'fallen-pass': '#cfd8c4', 'fields-of-the-lost': '#d9d6cc',
+    'vale-of-zintar': '#f0d6a0', 'glass-flats': '#ecdcb8', 'shaded-dunes': '#f2dcaa',
+    'night-harbor': '#cdd5ea', 'faelindral': '#e3e6c0',
+    'tel-ekir': '#e6d6b0', 'wyrmsbane-tomb': '#d7cbe0', 'ancient-crypt': '#d9d3c4', 'infested-crypt': '#d3dcc0',
+    'grain-cellar': '#ead8b8', 'fallen-watch': '#cfd0d8', 'grimtide-sanctum': '#c3dcd8', 'sunken-resort': '#c7dde8',
+    'blacktide-bay': '#c4ccd8', 'ashenhold': '#e3c4b4', 'undead-keep': '#d0cbd8', 'night-harbor-sewers': '#cdd3c4',
+    # the deep
+    'underdocks': '#c9d3d9', 'ail-vorith': '#e2cfe0', 'caves-of-irem': '#e2d1b8', 'great-cavern-sea': '#c3d3e8',
+    'rothold': '#d6cbbd', 'blind-midden': '#d8d0c0',
+}
+DESERT = {'vale-of-zintar', 'glass-flats', 'shaded-dunes'}
+
+
+def theme(zid):
+    """A zone's theme colour (hex). Zones not listed get a quiet colour of their own from their id."""
+    if zid in THEME:
+        return THEME[zid]
+    import colorsys
+    h = (sum(ord(c) * (i + 1) for i, c in enumerate(zid)) % 360) / 360
+    r, g, b = colorsys.hls_to_rgb(h, .83, .32)
+    return '#%02x%02x%02x' % (round(r * 255), round(g * 255), round(b * 255))
+
+
+def shade(hexcol, k):
+    """The colour darkened (k < 1) or lightened towards white (k > 1)."""
+    c = [int(hexcol[i:i + 2], 16) for i in (1, 3, 5)]
+    c = [v * k for v in c] if k < 1 else [v + (255 - v) * (k - 1) for v in c]
+    return '#%02x%02x%02x' % tuple(max(0, min(255, round(v))) for v in c)
+
+
 PLANNED = {'night-harbor-sewers'}   # announced but not in the game yet
 BOAT = {frozenset(('night-harbor', 'shaded-dunes'))}
 NAME_TO_ID = {'to fields of the lost': 'fields-of-the-lost'}
