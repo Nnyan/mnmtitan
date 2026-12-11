@@ -90,9 +90,12 @@ You can also skip the server and just open `out/index.html` straight from disk.
 
 ## Browsing
 
-`out/index.html` opens on the zone connection map: click any zone to open its map. The **Zones** menu in the
+`out/index.html` opens on the zone connection map (the world map): click any zone to open its map. It fills the
+window, each zone in its own colour, with the key and port destinations in a side panel. The **Zones** menu in the
 header lists every zone by type (cities, outdoor zones, dungeons) with its recommended level, and filters as you
-type.
+type. **World map** in the header goes back to it from any zone, centred on that zone and outlined in red; a fully
+zoomed-out zone map also shows a World map button. Zones with both map styles have a **Topographic / Classic**
+switch in the title bar.
 
 Each zone page shows the map as SVG, so it stays sharp at any zoom. The map fills the window and resizes with it.
 Scroll, pinch or double-click to zoom towards the pointer (shift-double-click zooms out), drag to pan, and use

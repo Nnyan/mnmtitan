@@ -118,6 +118,20 @@ a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
 #view.grabbing{cursor:grabbing}
 #view>svg{display:block;width:100%;height:100%;user-select:none}
 #view .zone{cursor:pointer}#view a:hover .zone{filter:brightness(.93)}
+#view.split :is(#sheet-title,#sheet-key,.sheet-margin){display:none}
+@keyframes here{50%{stroke-opacity:.35}}
+#view .here :is(path.zone,path.card){stroke:#d92d20;stroke-width:8;animation:here 1.6s ease-in-out 4}
+.world{display:flex;position:relative}.world #view{flex:1;min-width:0;border-bottom:0}
+.wkey{width:310px;flex:none;overflow:auto;background:var(--card);border-left:1px solid var(--line);padding:14px 16px 18px;font-size:14px}
+.wkey h2{font-size:16px;margin:0 0 8px}.wkey h3{font-size:13px;margin:14px 0 4px}
+.wkey .kr{display:flex;align-items:center;gap:10px;padding:2px 0}.wkey .kr svg{width:38px;height:23px;flex:none;overflow:visible}
+.wkey ul{list-style:none;margin:0;padding:0}.wkey li{display:flex;justify-content:space-between;gap:8px;padding:1px 0}
+.wkey li small{color:var(--accent);font-weight:600}.wkey .credit{margin:16px 0 0;padding:0}
+.keybtn{display:none}
+#wchip{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);z-index:4;background:var(--ink);color:#fff;font-weight:600;
+ padding:7px 16px;border-radius:20px;box-shadow:0 4px 14px #0004;white-space:nowrap}#wchip:hover{text-decoration:none;background:#000}#wchip[hidden]{display:none}
+@media (max-width:860px){.keybtn{display:inline-block;margin-left:auto}.wkey{display:none;position:absolute;right:0;top:0;width:min(320px,92vw);z-index:5;box-shadow:-8px 0 24px #0003}
+ .world.keyopen .wkey{display:block}}
 .legend{max-width:1500px;margin:0 auto;padding:18px 16px 8px}
 .legend h2{margin:0 0 10px;font-size:18px}
 .lcols{columns:330px;column-gap:28px}
@@ -206,21 +220,28 @@ if(f)f.addEventListener('input',()=>{const q=f.value.trim().toLowerCase();
 VIEWER_JS = r"""
 (function(){
 const v=document.getElementById('view');if(!v)return;const sv=v.querySelector('svg');if(!sv)return;
-const b0=sv.viewBox.baseVal,home={x:b0.x,y:b0.y,w:b0.width,h:b0.height};
+const b0=sv.viewBox.baseVal,mv=(sv.getAttribute('data-map-view')||'').split(/\s+/).map(Number),cover=v.dataset.fit==='cover';
+const home=mv.length===4?{x:mv[0],y:mv[1],w:mv[2],h:mv[3]}:{x:b0.x,y:b0.y,w:b0.width,h:b0.height};if(mv.length===4)v.classList.add('split');
+const chip=document.getElementById('wchip');
 sv.removeAttribute('width');sv.removeAttribute('height');sv.setAttribute('preserveAspectRatio','xMidYMid meet');
 let vb={...home},cw=1,ch=1,fitW=home.w;
-function set(){sv.setAttribute('viewBox',vb.x+' '+vb.y+' '+vb.w+' '+vb.h)}
-function clamp(){const minW=Math.max(120,home.w/14),maxW=fitW*1.5;
+function maxW(){return cover?Math.max(home.w,home.h*cw/ch):fitW*1.5}
+function set(){sv.setAttribute('viewBox',vb.x+' '+vb.y+' '+vb.w+' '+vb.h);if(chip)chip.hidden=vb.w<maxW()*.98}
+function clamp(){const minW=Math.max(120,home.w/14),maxW=cover?Math.max(home.w,home.h*cw/ch):fitW*1.5;
  if(vb.w<minW){const k=minW/vb.w,cx=vb.x+vb.w/2,cy=vb.y+vb.h/2;vb.w*=k;vb.h*=k;vb.x=cx-vb.w/2;vb.y=cy-vb.h/2}
  if(vb.w>maxW){const k=maxW/vb.w,cx=vb.x+vb.w/2,cy=vb.y+vb.h/2;vb.w*=k;vb.h*=k;vb.x=cx-vb.w/2;vb.y=cy-vb.h/2}
  // keep some of the map in view: the view's centre stays over the map
+ if(cover){vb.h=vb.w*ch/cw;   // the map always fills the view: never pan or zoom past its edges
+  vb.x=vb.w>=home.w?home.x+(home.w-vb.w)/2:Math.min(Math.max(vb.x,home.x),home.x+home.w-vb.w);
+  vb.y=vb.h>=home.h?home.y+(home.h-vb.h)/2:Math.min(Math.max(vb.y,home.y),home.y+home.h-vb.h);return}
  const cx=Math.min(Math.max(vb.x+vb.w/2,home.x),home.x+home.w),cy=Math.min(Math.max(vb.y+vb.h/2,home.y),home.y+home.h);
  vb.x=cx-vb.w/2;vb.y=cy-vb.h/2}
-function fit(){const ar=cw/ch;let {x,y,w,h}=home;if(w/h>ar){const n=w/ar;y-=(n-h)/2;h=n}else{const n=h*ar;x-=(n-w)/2;w=n}
+function fit(){const ar=cw/ch;let {x,y,w,h}=home;
+ if(cover){if(w/h>ar){w=h*ar}else{h=w/ar}vb={x:home.x+(home.w-w)/2,y:home.y,w,h};fitW=w;set();return}   // filled, from the topif(w/h>ar){const n=w/ar;y-=(n-h)/2;h=n}else{const n=h*ar;x-=(n-w)/2;w=n}
  const p=.02;vb={x:x-w*p,y:y-h*p,w:w*(1+2*p),h:h*(1+2*p)};fitW=vb.w;set()}
 function size(){const top=v.getBoundingClientRect().top+scrollY;const h=Math.max(300,innerHeight-top-(v.dataset.legend?26:0));
- v.style.height=h+'px';const ow=cw;cw=v.clientWidth;ch=v.clientHeight;
- if(ow===1){fit()}else{const cx=vb.x+vb.w/2,cy=vb.y+vb.h/2,k=cw/ow;vb.w*=k;fitW*=k;vb.h=vb.w*ch/cw;vb.x=cx-vb.w/2;vb.y=cy-vb.h/2;set()}}
+ v.style.height=h+'px';const side=document.querySelector('.wkey');if(side)side.style.height=h+'px';const ow=cw;cw=v.clientWidth;ch=v.clientHeight;
+ if(ow===1){fit()}else{const cx=vb.x+vb.w/2,cy=vb.y+vb.h/2,k=cw/ow;vb.w*=k;fitW*=k;vb.h=vb.w*ch/cw;vb.x=cx-vb.w/2;vb.y=cy-vb.h/2;clamp();set()}}
 function pt(clientX,clientY){const r=v.getBoundingClientRect();return [vb.x+(clientX-r.left)/cw*vb.w,vb.y+(clientY-r.top)/ch*vb.h]}
 function zoomAt(px,py,k){vb.x=px-(px-vb.x)*k;vb.y=py-(py-vb.y)*k;vb.w*=k;vb.h*=k;clamp();set()}
 size();addEventListener('resize',size);
@@ -264,6 +285,11 @@ function go(fx,fy,layer){if(layer&&hidden.has(layer)){hidden.delete(layer);apply
  const w=Math.min(vb.w,Math.max(1000,home.w/3));vb.h=vb.h*w/vb.w;vb.w=w;vb.x=fx-vb.w/2;vb.y=fy-vb.h/2;clamp();set();mark(fx,fy)}
 function jump(){const m=location.hash.match(/find=([\d.]+),([\d.]+)(?:,(\w+))?/);if(!m)return;go(+m[1],+m[2],m[3])}
 addEventListener('hashchange',jump);jump();
+// #from=<zone>: the zone you came from is outlined, and the view centres on it
+function from(){const m=location.hash.match(/from=([\w-]+)/);sv.querySelectorAll('.here').forEach(e=>e.classList.remove('here'));if(!m)return;
+ const els=[...sv.querySelectorAll(`[data-zone="${m[1]}"]`)];if(!els.length)return;els.forEach(e=>e.classList.add('here'));
+ const r=els[0].getBBox();vb.x=r.x+r.width/2-vb.w/2;vb.y=r.y+r.height/2-vb.h/2;clamp();set()}
+addEventListener('hashchange',from);from();
 document.querySelectorAll('li[data-x]').forEach(li=>li.onclick=()=>{go(+li.dataset.x,+li.dataset.y,li.dataset.layer);
  v.scrollIntoView({behavior:'smooth',block:'end'})});
 addEventListener('beforeprint',fit);
@@ -348,8 +374,9 @@ def map_tools(stem):
             f'<details class="menu right noprint"><summary>Download</summary><div class="panel dl-panel">{dl}</div></details>')
 
 
-def header_html(head_right):
-    return (f'<header><a class="brand" href="index.html">MnM Titan</a>{ZONES_MENU}<a class="navlink noprint" href="items.html">Items</a>'
+def header_html(head_right, zid=''):
+    return (f'<header><a class="brand" href="index.html">MnM Titan</a>{ZONES_MENU}'
+            f'<a class="navlink noprint" href="index.html{"#from=" + zid if zid else ""}">World map</a><a class="navlink noprint" href="items.html">Items</a>'
             f'{SEARCHBOX}<span class="spacer"></span>{head_right}</header>')
 
 
@@ -369,9 +396,9 @@ def zone_bar(title, z, zid, style=None, tabs=''):
             + (f'<span class="tabs">{tabs}</span>' if tabs else '') + seg + '</div>')
 
 
-def page(title, head_right, body, viewer=False):
+def page(title, head_right, body, viewer=False, zid=''):
     return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<title>{escape(title)}</title><style>{CSS}</style></head><body>{header_html(head_right)}{body}'
+            f'<title>{escape(title)}</title><style>{CSS}</style></head><body>{header_html(head_right, zid)}{body}'
             f'<script src="search-index.js?v={STAMP}"></script><script>{SEARCH_JS}{MENU_JS}</script>'
             f'{"<script>" + VIEWER_JS + "</script>" if viewer else ""}</body></html>')
 
@@ -447,7 +474,7 @@ def topo_page(out, zid, zones, by_zone, sheets):
              f'<details class="menu right noprint"><summary>Download</summary><div class="panel dl-panel">{dl}</div></details>')
     html = TOPO_TEMPLATE.read_text(encoding='utf8').replace('<title>Topographic zone maps</title>', f'<title>{escape(title)} · MnM Titan</title>', 1)
     # the site's header and title bar in place of the trial header, styled exactly as on the other pages
-    html = re.sub(r'<header class="tp">.*?</header>', lambda _: header_html(right) + zone_bar(title, z, zid, 'topo'), html, count=1, flags=re.S)
+    html = re.sub(r'<header class="tp">.*?</header>', lambda _: header_html(right, zid) + zone_bar(title, z, zid, 'topo'), html, count=1, flags=re.S)
     css = (FONTS + 'header,.bar{--ink:#22201c;--sub:#6b6359;--line:#e3ded5;--card:#fff;--accent:#9a3a1e;'
            "font:15px/1.45 Inter,'Segoe UI',Helvetica,Arial,sans-serif;color:var(--ink)}"
            'header a,.bar a{color:var(--accent);text-decoration:none}' + HEAD_CSS
@@ -528,10 +555,22 @@ def main(out):
     # ---- home page: the zone connection map (every zone shape opens that zone's map)
     ZONES_MENU = zones_menu(zones, by_zone)
     bar = ('<div class="bar"><h1>Zone connections</h1><span class="hint">Click a zone to open its map · scroll or pinch to zoom · '
-           'drag to move</span></div>')
+           'drag to move</span><button class="btn keybtn noprint" onclick="document.querySelector(\'.world\').classList.toggle(\'keyopen\')">Key</button></div>')
+    key = json.loads((out / 'overview-key.json').read_text(encoding='utf8')) if (out / 'overview-key.json').exists() else {}
+    zlink = lambda i, t, mapped: f'<a href="{i}.html">{escape(t)}</a>' if mapped else escape(t)
+    side = ['<h2>Key</h2>'] + [f'<div class="kr"><svg viewBox="0 0 44 26">{ic}</svg><span>{escape(t)}</span></div>' for ic, t in key.get('rows', [])]
+    if key.get('note'):
+        side.append(f'<p class="hint">{escape(key["note"])}</p>')
+    if key.get('ports'):
+        side.append('<h2 style="margin-top:16px">Port destinations</h2>')
+        for head, col, lst in key['ports']:
+            side.append(f'<h3 style="color:{col}">{escape(head)}</h3><ul>'
+                        + ''.join(f'<li>{zlink(i, t, mp)}<small>Lv {escape(lv)}</small></li>' for i, t, lv, mp in lst) + '</ul>')
+        side.append('<h3>Wizard Exodus lands in</h3><p style="margin:0">' + ', '.join(zlink(i, t, mp) for i, t, mp in key.get('exodus', [])) + '</p>')
+    side.append(f'<p class="credit">{fresh}{atlas + ". " if atlas else ""}{WIKI_CREDIT} Unofficial fan maps.</p>')
     home = page('MnM Titan: Monsters & Memories atlas', map_tools('overview'),
-                bar + f'<div id="view">{inline_svg(out / "overview.svg")}</div>'
-                f'<p class="credit">{fresh}{atlas + ". " if atlas else ""}{WIKI_CREDIT} Unofficial fan maps.</p>', viewer=True)
+                bar + f'<div class="world"><div id="view" data-fit="cover">{inline_svg(out / "overview.svg")}</div>'
+                f'<aside class="wkey">{"".join(side)}</aside></div>', viewer=True)
     write_atomic(out / 'index.html', home)
     write_atomic(out / 'overview.html', home)            # older links
 
@@ -548,10 +587,10 @@ def main(out):
             svg_text = inline_svg(out / r['file'], r.get('crop'))
             bar = zone_bar(r['title'], z, zid, 'classic' if zid in TOPO else None, tabs)
             legend = legend_html(r['legend']) if r.get('legend') else ''
-            body = (bar + f'<div id="view"{" data-legend=1" if legend else ""}>{svg_text}</div>'
+            body = (bar + f'<div id="view"{" data-legend=1" if legend else ""}>{svg_text}<a id="wchip" class="noprint" href="index.html#from={zid}" hidden>↗ World map</a></div>'
                     + (f'<p class="hint noprint" style="text-align:center;margin:4px">Legend below ↓</p>' if legend else '')
                     + legend + f'<p class="credit">{WIKI_CREDIT} Unofficial fan map.</p>')
-            write_atomic(out / f'{name}.html', page(r['title'], layers_menu(svg_text) + map_tools(Path(r['file']).stem), body, viewer=True))
+            write_atomic(out / f'{name}.html', page(r['title'], layers_menu(svg_text) + map_tools(Path(r['file']).stem), body, viewer=True, zid=zid))
         if zid in TOPO:
             write_atomic(out / f'{zid}.html', topo_page(out, zid, zones, by_zone, sheets))
 

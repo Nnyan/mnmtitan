@@ -16,10 +16,11 @@ from shapely.ops import unary_union, nearest_points, polylabel
 from render import PAL, FONTS, tw, PORTAL
 import rough
 from fsutil import write_atomic
+from zones_meta import theme, shade
 
 TYPE_COL = {'city': '#ead9b5', 'outdoor': '#d3e4b9', 'dungeon': '#d6cfc2'}
 TYPE_EDGE = {'city': '#8a6a35', 'outdoor': '#5d7d3c', 'dungeon': '#5d5446'}
-SEA = '#cfdde0'
+SEA = '#c6dde8'
 PANEL_W = 2300
 MARGIN = 70
 CW, CH = 236, 68                       # dungeon / small-zone card
@@ -124,9 +125,11 @@ def main(site, out):
         for z, p in sorted(P.items(), key=lambda kv: -kv[1].area):
             t = zones[z]['type']
             d = poly_path(p, lambda x, y: (x, y), seed_of(z))
-            shape = f'<path class="zone" d="{d}" fill="{TYPE_COL[t]}" stroke="{TYPE_EDGE[t]}" stroke-width="3"/>'
+            shape = (f'<path class="zone" d="{d}" fill="{theme(z)}" stroke="{shade(theme(z), .5)}" '
+                     f'stroke-width="{4.5 if t == "city" else 3}"/>')
             # the whole shape opens the zone's map, not just its name
-            a(f'<a xlink:href="{z}.html" href="{z}.html"><title>{escape(zones[z]["title"])}</title>{shape}</a>' if zones[z]['mapped'] else shape)
+            a(f'<a xlink:href="{z}.html" href="{z}.html" data-zone="{z}"><title>{escape(zones[z]["title"])}</title>{shape}</a>'
+              if zones[z]['mapped'] else f'<g data-zone="{z}">{shape}</g>')
 
         # boat links are shown as tags at each stop, so know them before laying anything out
         boats = {}
@@ -263,10 +266,10 @@ def main(site, out):
         # ---- zone labels inside the shapes
         for z, (x, y) in lab_at.items():
             zz = zones[z]
-            a(f'<a xlink:href="{z}.html" href="{z}.html">' if zz['mapped'] else '<g>')
+            a(f'<a xlink:href="{z}.html" href="{z}.html" data-zone="{z}">' if zz['mapped'] else '<g>')
             fs = 27 if tw(zz['title'], 27, True) < 300 else 22
             a(f'<text x="{x:.0f}" y="{y - 6:.0f}" font-size="{fs}" font-weight="700" text-anchor="middle" fill="{PAL["ink"]}" '
-              f'style="paint-order:stroke;stroke:{TYPE_COL[zz["type"]]};stroke-width:6px">{escape(zz["title"])}</text>')
+              f'style="paint-order:stroke;stroke:{theme(z)};stroke-width:6px">{escape(zz["title"])}</text>')
             info_line(a, zz, x, y + 24, 'middle')
             a('</a>' if zz['mapped'] else '</g>')
             cross_tags(later, zones, zz, x, y + 44, boats.get(z, ()))
@@ -276,12 +279,12 @@ def main(site, out):
             zz = zones[z]
             typ = zz['type']
             x0, y0 = x - CW / 2, y - CH / 2
-            a(f'<a xlink:href="{z}.html" href="{z}.html">' if zz['mapped'] else '<g>')
+            a(f'<a xlink:href="{z}.html" href="{z}.html" data-zone="{z}">' if zz['mapped'] else f'<g data-zone="{z}">')
             if zz.get('planned'):
                 a('<g opacity=".55">')
             dash = '' if zz['mapped'] else ' stroke-dasharray="8 5"'
-            a(f'<path class="card" d="{rough.rect(x0, y0, CW, CH, 10, seed=seed_of(z), amp=1.6)}" fill="{TYPE_COL[typ]}" '
-              f'stroke="{TYPE_EDGE[typ]}" stroke-width="2.6"{dash}/>')
+            a(f'<path class="card" d="{rough.rect(x0, y0, CW, CH, 10, seed=seed_of(z), amp=1.6)}" fill="{theme(z)}" '
+              f'stroke="{shade(theme(z), .5)}" stroke-width="2.6"{dash}/>')
             fs = 21 if tw(zz['title'], 21, True) < CW - 18 else 17
             a(f'<text x="{x:.0f}" y="{y0 + 27:.0f}" font-size="{fs}" font-weight="700" text-anchor="middle" fill="{PAL["ink"]}">{escape(zz["title"])}</text>')
             if zz.get('planned'):
@@ -302,26 +305,30 @@ def main(site, out):
         for f, wt, st in (('Inter-Regular.sub.woff2', 400, 'normal'), ('Inter-Bold.sub.woff2', 700, 'normal'),
                           ('Inter-Italic.sub.woff2', 400, 'italic')))
     head.append(f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 {W:.0f} {H:.0f}" '
-                f'width="{W:.0f}" height="{H:.0f}" font-family="Inter, \'Segoe UI\', Helvetica, Arial, sans-serif">')
+                f'width="{W:.0f}" height="{H:.0f}" data-map-view="{MARGIN - 30} {panels[0][1] + 20} {PANEL_W + 20} {y_off - 70 - panels[0][1] - 20:.0f}" font-family="Inter, \'Segoe UI\', Helvetica, Arial, sans-serif">')
     head.append(f'<style>{fonts_css} a:hover path.card{{stroke-width:4}} a:hover text{{text-decoration:underline}}</style><defs>'
                 '<filter id="paper"><feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="3" seed="2"/>'
                 '<feColorMatrix values="0 0 0 0 0.35  0 0 0 0 0.28  0 0 0 0 0.15  0 0 0 -0.9 0.62"/><feComposite in2="SourceGraphic" operator="in"/></filter>'
                 '</defs>')
     head.append(f'<rect width="100%" height="100%" fill="{PAL["paper"]}"/><rect width="100%" height="100%" fill="{PAL["paper"]}" class="paper-tex" filter="url(#paper)" opacity=".5"/>')
+    head.append('<g id="sheet-title">')
     head.append(f'<text x="{MARGIN - 20}" y="76" font-size="54" font-weight="700" fill="{PAL["ink"]}">Monsters &amp; Memories — Zone Connections</text>')
     head.append(f'<text x="{MARGIN - 18}" y="116" font-size="22" fill="{PAL["label"]}">Zones drawn where they lie on the world map, with recommended '
-                f'levels and wizard / druid port spots. Dungeons hang off a door at their entrance; click any zone to open its map.</text>')
+                f'levels and wizard / druid port spots. Dungeons hang off a door at their entrance; click any zone to open its map.</text></g>')
     o = head + o_main + later
     a = o.append
     compass(a, MARGIN + PANEL_W - 120, panels[0][1] + 140)
-    legend(a, zones, PANEL_W + 90, 190)
-    a(f'<text x="{MARGIN - 20}" y="{H - 18:.0f}" font-size="16" fill="{PAL["gridtxt"]}">Zone outlines and entrances from the MnM Atlas world map; '
+    a('<g id="sheet-key">')
+    key = legend(a, zones, PANEL_W + 90, 190)
+    a('</g>')
+    a(f'<text class="sheet-margin" x="{MARGIN - 20}" y="{H - 18:.0f}" font-size="16" fill="{PAL["gridtxt"]}">Zone outlines and entrances from the MnM Atlas world map; '
       f'connections from MnM Atlas zone exits, the Monsters and Memories Wiki and cogm.app; portal spots from MnM Atlas community markers. '
       f'In the spirit of the classic EQ Atlas. Unofficial fan map · data of {(os.environ.get("MNM_DATA_DATE") or datetime.date.today().isoformat())[:10]}</text>')
     a('</svg>')
     import xml.etree.ElementTree as ET
     ET.fromstring('\n'.join(o))   # must be strict XML to load as an <img>
     write_atomic(out / 'overview.svg', '\n'.join(o), if_changed=True)
+    write_atomic(out / 'overview-key.json', json.dumps(key, ensure_ascii=False), if_changed=True)
     print('overview.svg', int(W), int(H))
 
 
@@ -334,7 +341,7 @@ def info_line(a, z, x, y, anchor, width=None):
     total = lw + len(kinds) * 32 + (8 if kinds else 0)
     x0 = x - total / 2 if anchor == 'middle' else x
     a(f'<text x="{x0:.0f}" y="{y:.0f}" font-size="20" font-weight="700" fill="{PAL["exit_ink"]}" '
-      f'style="paint-order:stroke;stroke:{TYPE_COL[z["type"]]};stroke-width:5px">{escape(lvl)}</text>')
+      f'style="paint-order:stroke;stroke:{theme(z["id"])};stroke-width:5px">{escape(lvl)}</text>')
     cx = (x0 + total - 14) if anchor == 'middle' else (x + width - 14)
     for k in reversed(kinds):
         col, letter, _ = PORTAL[k]
@@ -363,61 +370,77 @@ def compass(a, x, y):
       f'<text y="-54" font-size="26" font-weight="700" text-anchor="middle" fill="{PAL["ink"]}">N</text></g>')
 
 
-def legend(a, zones, lx, ly):
-    a(f'<text x="{lx}" y="{ly}" font-size="30" font-weight="700" fill="{PAL["ink"]}">Key</text>')
-    rows = [('card', 'city', 'City'), ('card', 'outdoor', 'Outdoor zone'), ('card', 'dungeon', 'Dungeon'),
-            ('dash', '', 'In game, not mapped yet'), ('planned', '', 'Announced, not in game yet'),
-            ('zl', '', 'Zone line (cross here)'), ('door', '', 'Dungeon entrance'), ('line', '', 'Connection'),
-            ('boattag', '', 'Boat from here'), ('deeptag', '', 'Way down/up to the other layer'), ('prov', '', 'Province')]
-    for k, (kind, t, txt) in enumerate(rows):
-        yy = ly + 44 + k * 38
-        if kind == 'card':
-            a(f'<rect x="{lx}" y="{yy - 18}" width="44" height="26" rx="5" fill="{TYPE_COL[t]}" stroke="{TYPE_EDGE[t]}" stroke-width="2"/>')
-        elif kind == 'dash':
-            a(f'<rect x="{lx}" y="{yy - 18}" width="44" height="26" rx="5" fill="none" stroke="{PAL["ink"]}" stroke-width="2" stroke-dasharray="6 4"/>')
-        elif kind == 'planned':
-            a(f'<line x1="{lx}" y1="{yy - 5}" x2="{lx + 44}" y2="{yy - 5}" stroke="#9a9184" stroke-width="3" stroke-dasharray="3 7" stroke-linecap="round"/>')
-        elif kind == 'zl':
-            c = (lx + 22, yy - 5)
-            a(f'<circle cx="{c[0]}" cy="{c[1]}" r="13" fill="{ZL_COL}" stroke="#fff" stroke-width="3"/>'
-              f'<path d="M{c[0] - 6},{c[1]}h12M{c[0] + 2},{c[1] - 4}l4,4l-4,4M{c[0] - 2},{c[1] - 4}l-4,4l4,4" stroke="#fff" stroke-width="2.2" fill="none"/>')
-        elif kind == 'door':
-            a(f'<path d="M{lx + 13},{yy + 5}v-10a9,9 0 0 1 18,0v10z" fill="{TYPE_EDGE["dungeon"]}" stroke="#fff" stroke-width="2.4"/>')
-        elif kind == 'boattag':
-            a(f'<rect x="{lx}" y="{yy - 17}" width="44" height="22" rx="11" fill="{BOAT_COL}"/><text x="{lx + 22}" y="{yy}" font-size="15" font-weight="700" text-anchor="middle" fill="#fff">→</text>')
-        elif kind == 'deeptag':
-            a(f'<rect x="{lx}" y="{yy - 17}" width="44" height="22" rx="11" fill="{DEEP_COL}"/><text x="{lx + 22}" y="{yy}" font-size="15" font-weight="700" text-anchor="middle" fill="#fff">↓</text>')
-        elif kind == 'prov':
-            a(f'<rect x="{lx}" y="{yy - 18}" width="44" height="26" rx="8" fill="#e3ecd0" stroke="{PAL["label"]}" stroke-width="2" stroke-dasharray="7 4"/>')
-        else:
-            col, da = (PAL['ink'], '') if kind == 'line' else (BOAT_COL, ' stroke-dasharray="12 7"')
-            a(f'<line x1="{lx}" y1="{yy - 5}" x2="{lx + 44}" y2="{yy - 5}" stroke="{col}" stroke-width="4"{da}/>')
-        a(f'<text x="{lx + 60}" y="{yy + 2}" font-size="20" fill="{PAL["ink"]}">{txt}</text>')
-    yy = ly + 44 + len(rows) * 38 + 6
-    for k in PORTAL:
-        col, letter, lab = PORTAL[k]
-        a(f'<circle cx="{lx + 22}" cy="{yy - 7}" r="14" fill="{col}"/><text x="{lx + 22}" y="{yy}" font-size="17" font-weight="700" text-anchor="middle" fill="#fff">{letter}</text>'
-          f'<text x="{lx + 60}" y="{yy + 2}" font-size="20" fill="{PAL["ink"]}">{lab}</text>')
-        yy += 38
-    a(f'<text x="{lx}" y="{yy + 4}" font-size="16" fill="{PAL["gridtxt"]}">Lv = recommended level (wiki); * = estimated from mob levels</text>')
+def key_icon(kind, t=''):
+    """A key symbol in a 44x26 box."""
+    if kind == 'zone':
+        return (f'<path d="M3,5L22,2L41,6L40,22L20,25L4,21Z" fill="{theme("keepers-bight")}" stroke="{shade(theme("keepers-bight"), .5)}" stroke-width="2"/>'
+                f'<path d="M24,3L41,6L40,22L26,24Z" fill="{theme("glinting-hollow")}" stroke="{shade(theme("glinting-hollow"), .5)}" stroke-width="2"/>')
+    if kind == 'city':
+        return f'<path d="M3,5L22,2L41,6L40,22L20,25L4,21Z" fill="{theme("night-harbor")}" stroke="{shade(theme("night-harbor"), .5)}" stroke-width="3.5"/>'
+    if kind == 'card':
+        return f'<rect x="1" y="1" width="42" height="24" rx="5" fill="{theme("ancient-crypt")}" stroke="{shade(theme("ancient-crypt"), .5)}" stroke-width="2"/>'
+    if kind == 'dash':
+        return f'<rect x="1" y="1" width="42" height="24" rx="5" fill="none" stroke="{PAL["ink"]}" stroke-width="2" stroke-dasharray="6 4"/>'
+    if kind == 'planned':
+        return '<line x1="0" y1="13" x2="44" y2="13" stroke="#9a9184" stroke-width="3" stroke-dasharray="3 7" stroke-linecap="round"/>'
+    if kind == 'zl':
+        return (f'<circle cx="22" cy="13" r="12" fill="{ZL_COL}" stroke="#fff" stroke-width="3"/>'
+                '<path d="M16,13h12M24,9l4,4l-4,4M20,9l-4,4l4,4" stroke="#fff" stroke-width="2.2" fill="none"/>')
+    if kind == 'door':
+        return '<path d="M13,23v-10a9,9 0 0 1 18,0v10z" fill="#5d5446" stroke="#fff" stroke-width="2.4"/>'
+    if kind in ('boattag', 'deeptag'):
+        return (f'<rect x="0" y="2" width="44" height="22" rx="11" fill="{BOAT_COL if kind == "boattag" else DEEP_COL}"/>'
+                f'<text x="22" y="19" font-size="15" font-weight="700" text-anchor="middle" fill="#fff">{"→" if kind == "boattag" else "↓"}</text>')
+    if kind == 'prov':
+        return f'<rect x="1" y="1" width="42" height="24" rx="8" fill="#e3ecd0" stroke="{PAL["label"]}" stroke-width="2" stroke-dasharray="7 4"/>'
+    if kind == 'portal':
+        col, letter, _ = PORTAL[t]
+        return f'<circle cx="22" cy="13" r="13" fill="{col}"/><text x="22" y="19" font-size="16" font-weight="700" text-anchor="middle" fill="#fff">{letter}</text>'
+    return f'<line x1="0" y1="13" x2="44" y2="13" stroke="{PAL["ink"]}" stroke-width="4"/>'
 
+
+KEY_ROWS = [('zone', '', 'Zone (each has its own colour)'), ('city', '', 'City (heavier outline)'),
+            ('card', '', 'Dungeon or zone with no outline (card)'), ('dash', '', 'In game, not mapped yet'),
+            ('planned', '', 'Announced, not in game yet'), ('zl', '', 'Zone line (cross here)'), ('door', '', 'Dungeon entrance'),
+            ('line', '', 'Connection'), ('boattag', '', 'Boat from here'), ('deeptag', '', 'Way down/up to the other layer'),
+            ('prov', '', 'Province')] + [('portal', k, PORTAL[k][2]) for k in PORTAL]
+
+
+def legend(a, zones, lx, ly):
+    """Draw the key and port lists on the sheet; returns the same as data for the web page's side panel."""
+    a(f'<text x="{lx}" y="{ly}" font-size="30" font-weight="700" fill="{PAL["ink"]}">Key</text>')
+    rows = []
+    for k, (kind, t, txt) in enumerate(KEY_ROWS):
+        yy = ly + 44 + k * 38
+        icon = key_icon(kind, t)
+        rows.append([icon, txt])
+        a(f'<g transform="translate({lx},{yy - 18})">{icon}</g><text x="{lx + 60}" y="{yy + 2}" font-size="20" fill="{PAL["ink"]}">{txt}</text>')
+    yy = ly + 44 + len(KEY_ROWS) * 38 - 32
+    note = 'Lv = recommended level (wiki); * = estimated from mob levels'
+    a(f'<text x="{lx}" y="{yy + 4}" font-size="16" fill="{PAL["gridtxt"]}">{note}</text>')
+    ports = []
     yy += 70
     a(f'<text x="{lx}" y="{yy}" font-size="30" font-weight="700" fill="{PAL["ink"]}">Port destinations</text>')
     for k, head in (('wizard', 'Wizard portals'), ('druid', 'Druid rings')):
         yy += 44
         a(f'<text x="{lx}" y="{yy}" font-size="23" font-weight="700" fill="{PORTAL[k][0]}">{head}</text>')
+        lst = []
         for z in sorted((z for z in zones.values() if any(p['kind'] == k for p in z['portals'])), key=lambda z: z['title']):
             yy += 30
+            lst.append([z['id'], z['title'], z.get('recommended') or '?', z['mapped']])
             a(f'<text x="{lx + 16}" y="{yy}" font-size="20" fill="{PAL["ink"]}">{escape(z["title"])}</text>'
               f'<text x="{lx + 480}" y="{yy}" font-size="18" text-anchor="end" fill="{PAL["exit_ink"]}">Lv {escape(z.get("recommended") or "?")}</text>')
+        ports.append([head, PORTAL[k][0], lst])
     yy += 44
     a(f'<text x="{lx}" y="{yy}" font-size="23" font-weight="700" fill="{PAL["ink"]}">Wizard Exodus lands in</text>')
+    ex = sorted(((z['title'], z['id'], z['mapped']) for z in zones.values() if any(p['kind'] == 'exodus' for p in z['portals'])))
     line = ''
-    for t in sorted(z['title'] for z in zones.values() if any(p['kind'] == 'exodus' for p in z['portals'])):
+    for t, _, _ in ex:
         if tw(line + t + ', ', 18) > 480:
             yy += 26; a(f'<text x="{lx + 16}" y="{yy}" font-size="18" fill="{PAL["ink"]}">{escape(line.rstrip(", "))}</text>'); line = ''
         line += t + ', '
     yy += 26; a(f'<text x="{lx + 16}" y="{yy}" font-size="18" fill="{PAL["ink"]}">{escape(line.rstrip(", "))}</text>')
+    return {'rows': rows, 'note': note, 'ports': ports, 'exodus': [[i, t, m] for t, i, m in ex]}
 
 
 if __name__ == '__main__':

@@ -26,7 +26,7 @@ import ground
 import roads as RD
 import render as R
 from fsutil import write_atomic
-from zones_meta import portal_kind
+from zones_meta import portal_kind, theme, DESERT
 
 FONTS = R.FONTS
 PX_PER_M = 0.8          # sheet pixels per game metre
@@ -518,6 +518,9 @@ def render_topo(site, m, out_dir):
     lo, hi = (float(v) for v in np.percentile(ht[land], [2, 98])) if land.any() else (0.0, 1.0)
     t = np.clip((ht - lo) / max(hi - lo, 1), 0, 1)
     stops = TINTS[BIOME.get(m['id'], 'temperate')]
+    if m['id'] not in DESERT:                 # the zone's theme colour, blended into its low ground (deserts stay sand)
+        th = [int(theme(m['id'])[i:i + 2], 16) for i in (1, 3, 5)]
+        stops = [(t_, tuple(c * (1 - w_) + tc * w_ for c, tc in zip(col_, th))) for (t_, col_), w_ in zip(stops, (.7, .55, .25, 0))]
     rgb = np.zeros((H, W, 3), np.float32)
     for (t0, c0), (t1, c1) in zip(stops, stops[1:]):
         k = ((t >= t0) & (t <= t1))[..., None]
