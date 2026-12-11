@@ -105,27 +105,8 @@ LAND, ROCK, SHALLOW, WATER, SEA = 1, 0, 2, 3, 4
 def classify(meta, col, h, swim):
     """Grid of terrain classes and heights at walk-grid resolution (rows = world z, columns = world x)."""
     nx, nz = meta['nx'], meta['nz']
-    Hg = np.full((nz, nx), np.nan, np.float32)
-    Hg[col // nx, col % nx] = h
-    Sg = np.zeros((nz, nx), bool)
-    Sg[col[swim] // nx, col[swim] % nx] = True
-    Dg = ~np.isnan(Hg)
-
-    # each body of water has its own surface level (the sea, a lake, the oasis)
-    lab, n = ndi.label(Sg)
-    lvl = np.full(n + 1, np.nan, np.float32)
-    if n:
-        lvl[1:] = ndi.labeled_comprehension(Hg, lab, np.arange(1, n + 1), lambda v: np.percentile(v, 90), np.float32, np.nan)
-    _, (ri, ci) = ndi.distance_transform_edt(~Sg, return_indices=True)
-    near = lvl[lab[ri, ci]] if n else np.full_like(Hg, -1e9)
-
-    # walkable ground below the water level next to it is shallow water, not land (the grid only flags water as
-    # swimmable once it is 2.5 m deep, so beaches and sandbars came out as dry land)
+    Hg, Sg, Dg, shallow = R.wet_grid(meta, col, h, swim)
     dry = Dg & ~Sg
-    cand = dry & (Hg < near - 0.1)
-    cl, _ = ndi.label(cand)
-    touch = np.unique(cl[ndi.binary_dilation(Sg) & cand])
-    shallow = np.isin(cl, touch[touch > 0])
     wet = Sg | shallow
 
     # outside the walk data: open sea where the nearest known ground is water and the area runs off the grid's edge;

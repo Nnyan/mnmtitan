@@ -260,6 +260,30 @@ class Zone:
                 self.letter[x['toMarker']] = lab
 
 
+def wet_grid(meta, col, h, swim):
+    """Height, swimmable, known and shallow grids for a raster walk grid (rows = world z, columns = world x).
+    Walkable ground below the surface of the water next to it is shallow water, not land: the grid only flags water
+    as swimmable once it is 2.5 m deep, so beaches, sandbars and lake edges otherwise come out as dry land."""
+    nx, nz = meta['nx'], meta['nz']
+    Hg = np.full((nz, nx), np.nan, np.float32)
+    Hg[col // nx, col % nx] = h
+    Sg = np.zeros((nz, nx), bool)
+    Sg[col[swim] // nx, col[swim] % nx] = True
+    Dg = ~np.isnan(Hg)
+    # each body of water has its own surface level (the sea, a lake, the oasis)
+    lab, n = ndi.label(Sg)
+    if not n:
+        return Hg, Sg, Dg, np.zeros_like(Sg)
+    lvl = np.full(n + 1, np.nan, np.float32)
+    lvl[1:] = ndi.labeled_comprehension(Hg, lab, np.arange(1, n + 1), lambda v: np.percentile(v, 90), np.float32, np.nan)
+    _, (ri, ci) = ndi.distance_transform_edt(~Sg, return_indices=True)
+    near = lvl[lab[ri, ci]]
+    cand = Dg & ~Sg & (Hg < near - 0.1)
+    cl, _ = ndi.label(cand)
+    touch = np.unique(cl[ndi.binary_dilation(Sg) & cand])
+    return Hg, Sg, Dg, np.isin(cl, touch[touch > 0])
+
+
 def render_level(z: Zone, lvl, out_dir: Path):
     m, site = z.m, z.site
     lid = lvl['id']
@@ -280,8 +304,12 @@ def render_level(z: Zone, lvl, out_dir: Path):
         return None
     if sel.sum() < 50:
         return None
-    px, py, h, swim = g['px'][sel], g['py'][sel], g['h'][sel], g['swim'][sel]
     meta = g['meta']
+    swim_all = g['swim']
+    if meta.get('format') == 'raster' and 'col' in g:      # shallows count as water (see wet_grid)
+        shallow = wet_grid(meta, g['col'], g['h'], g['swim'])[3]
+        swim_all = swim_all | shallow[g['col'] // meta['nx'], g['col'] % meta['nx']]
+    px, py, h, swim = g['px'][sel], g['py'][sel], g['h'][sel], swim_all[sel]
     pr = (meta.get('projects') or [meta['project']])[names.index(lid) if meta.get('projects') and lid in names else 0]
     cellpx = meta['cell'] * max(math.hypot(pr['x'][0], pr['x'][2]), math.hypot(pr['y'][0], pr['y'][2]))
 
