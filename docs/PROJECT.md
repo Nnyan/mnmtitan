@@ -225,6 +225,13 @@ edge, not a white box (the `.soft` class).
 **Hover popup.** The legend data has `pois` (x, y, name, description, kind) for every point of interest. Hovering
 (or tapping, on a touch screen) near one shows a small popup with its name and type.
 
+**Zone-line links.** Clicking (or tapping) a zone line's symbol or name opens the map of the zone it leads to, at
+every zoom. `render.exit_zone()` finds the zone: the marker's `toMap`, else the mapped zone whose title is in the
+exit's text (longest match). On topo sheets the symbol and both labels are wrapped in `<g class="zl"
+data-zone="<id>">`, exit entries in `pois` carry the id as a sixth field, and the viewer navigates on a click that
+didn't move (a drag never does). Classic sheets wrap the exit callout in `<a class="zl" href="<id>.html">`, which
+the classic viewer already follows. Portals, boat routes and exits to unmapped zones stay plain.
+
 **Landmarks.**
 * Place names with atlas priority under 70 (towers, caves, statues, wrecks, the Wizard Pyramid Chamber...) get a
   survey-point marker (a ring with a dot) at their spot, with the name beside it, so the name points at something.
@@ -361,7 +368,8 @@ This feedback came from several rounds on the Vale of Zintar topo sheet. Keep to
 
 | Commit | What |
 |---|---|
-| (this) | Topo: big names and grid numbers when zoomed out, hover popups for points of interest, landmark markers, no white box behind grid numbers |
+| (this) | Zone-line names on every map open the zone they lead to |
+| 24f35c7 | Topo: big names and grid numbers when zoomed out, hover popups for points of interest, landmark markers, no white box behind grid numbers |
 | 13ba8db | Topo viewer: map fills the window, grid numbers inside the edge, Layers/Legend/Mobs as compact cards, mobs coloured by level band, camps listed per camp under their name |
 | 54fc4f3 | Topo: one self-contained HTML file (`out/trial/topo-maps.html`) |
 | 0ba4d42 | Topo viewer: legend in its own panel, embedded legend data, preview folder written by topo.py |

@@ -20,7 +20,7 @@ button[aria-expanded=true]{background:var(--ink);color:var(--bar);border-color:v
 :is(select,button,input):focus-visible{outline:2px solid #3e63ad;outline-offset:2px}
 main{flex:1;position:relative;min-height:0}
 #view{position:absolute;inset:0;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;background:var(--bg)}
-#view.drag{cursor:grabbing}#view ::selection{background:transparent}
+#view .zl{cursor:pointer}#view:not(.drag) .zl:hover text{text-decoration:underline}#view.drag{cursor:grabbing}#view ::selection{background:transparent}
 #view>svg{position:absolute;inset:0;width:100%;height:100%;display:block}
 #view.split :is(#sheet-title,#sheet-key,.sheet-margin){display:none}
 #view.far :is(.T-lab,.gn){display:none}#view.far .T-over{display:inline}
@@ -161,13 +161,19 @@ const tip=$('tip');
 function nearPoi(cx,cy,px){if(!L||!L.pois)return null;const p=pt(cx,cy),k=v.clientWidth/b.w,lim=px/k;let best=null,bd=lim;
  for(const q of L.pois){const d=Math.hypot(L.offset[0]+q[0]-p.x,L.offset[1]+q[1]-p.y);if(d<bd){bd=d;best=q}}return best}
 function showTip(cx,cy,q){if(!q){tip.hidden=true;return}const r=v.getBoundingClientRect();
- tip.innerHTML=`<b>${esc(q[2])}</b><span>${esc(q[3])}</span>`;tip.hidden=false;
+ tip.innerHTML=`<b>${esc(q[2])}</b><span>${esc(q[3])}${zoneHref(q[5])?' · click to open its map':''}</span>`;tip.hidden=false;
  let x=cx-r.left+14,y=cy-r.top+14;if(x+tip.offsetWidth>r.width-6)x=cx-r.left-tip.offsetWidth-12;if(y+tip.offsetHeight>r.height-6)y=cy-r.top-tip.offsetHeight-12;
  tip.style.left=x+'px';tip.style.top=y+'px'}
-v.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'&&!ps.size)showTip(e.clientX,e.clientY,nearPoi(e.clientX,e.clientY,14))});
+v.addEventListener('pointermove',e=>{if(e.pointerType!=='mouse'||ps.size)return;const z=zoneAt(e.clientX,e.clientY);
+ showTip(e.clientX,e.clientY,(z&&L.pois.find(q=>q[5]===z))||nearPoi(e.clientX,e.clientY,14))});
 v.addEventListener('pointerleave',()=>tip.hidden=true);
 let down=null;v.addEventListener('pointerdown',e=>{down={x:e.clientX,y:e.clientY};tip.hidden=true});
-v.addEventListener('pointerup',e=>{if(down&&e.pointerType!=='mouse'&&Math.hypot(e.clientX-down.x,e.clientY-down.y)<6)showTip(e.clientX,e.clientY,nearPoi(e.clientX,e.clientY,26));down=null});
+/* zone lines link to the map of the zone they lead to: click (or tap) the symbol or its name */
+function zoneHref(z){if(!z)return null;if(SITE)return SITE.zones.some(o=>o.id===z)?z+'.html':null;return [...sel.options].some(o=>o.value===z)?'#'+z:null}
+function zoneAt(cx,cy){const el=document.elementFromPoint(cx,cy)?.closest('[data-zone]');return el&&v.contains(el)?el.dataset.zone:null}
+v.addEventListener('pointerup',e=>{const tap=down&&Math.hypot(e.clientX-down.x,e.clientY-down.y)<6;down=null;if(!tap||ps.size>1)return;
+ const h=zoneHref(zoneAt(e.clientX,e.clientY));if(h){location.href=h;return}
+ if(e.pointerType!=='mouse')showTip(e.clientX,e.clientY,nearPoi(e.clientX,e.clientY,26))});
 /* loading */
 async function load(z){if(!window.TOPO_SITE)store('topo-zone',z);msg.hidden=false;msg.textContent='Loading map…';
  try{const t=window.TOPO_EMBED?TOPO_EMBED.svg[z]:await (await fetch(z+'.svg')).text();s?.remove();v.insertAdjacentHTML('afterbegin',t);s=v.querySelector('svg');

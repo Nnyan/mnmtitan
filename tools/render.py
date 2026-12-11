@@ -88,6 +88,19 @@ def exit_name(n):
     return n if re.match(r'(to|from|into|up|down|exit)(?![a-z])', n, re.I) else 'to ' + n
 
 
+def exit_zone(it, dest, self_id):
+    """The zone a zone line or teleporter leads to (its id), from the marker's target or the zone named in its text."""
+    if it.get('toMap') in ZMETA and it['toMap'] != self_id:
+        return it['toMap']
+    norm = lambda t: ' ' + re.sub(r'[^a-z0-9]+', ' ', re.sub(r"['’]", '', t.lower())).strip() + ' '
+    d, best = norm(dest), ''
+    for zid, zm in ZMETA.items():
+        title = norm(re.sub(r'^the\s+', '', zm.get('title') or '', flags=re.I))
+        if zid != self_id and zm.get('mapped', True) and title.strip() and title in d and len(title) > len(norm(ZMETA.get(best, {}).get('title') or '')):
+            best = zid
+    return best or None
+
+
 def exit_label(src):
     """(text, is_teleporter) for an exit marker/label. Teleporter NPCs and pads say where they send you."""
     nm = src['name'].strip()
@@ -635,9 +648,14 @@ def render_level(z: Zone, lvl, out_dir: Path):
         boxes.append((bx, by, bx + wdt, by + hgt))
         finds.append(dict(name=name, kind='Exit', x=e['x'], y=e['y'], ref=gridref(e['x'], e['y']), layer='exits'))
         ink = TELE_COL if tele else PAL['exit_ink']
+        zid = exit_zone(src, re.sub(r"^(to|into)\s+", "", name, flags=re.I), z.m["id"])
+        if zid:                                   # the callout opens the map of the zone it leads to
+            ex_svg.append(f'<a class="zl" href="{zid}.html"><title>Open the {escape(ZMETA[zid]["title"])} map</title>')
         ex_svg.append(f'<path class="L-exits" d="{rough.rect(bx, by, wdt, hgt, 6, seed=int(bx + by) % 50 + 1, amp=1.2)}" fill="{PAL["exit_fill"]}" '
           f'stroke="{ink}" stroke-width="2.2"/>')
         ex_svg.append(f'<text class="L-exits" x="{bx + wdt / 2:.0f}" y="{by + 21:.0f}" font-size="{size}" font-weight="700" text-anchor="middle" fill="{ink}">{escape(text)}</text>')
+        if zid:
+            ex_svg.append('</a>')
 
     # getting around: teleporters (teal star) and floor links (lettered, same letter on both floors)
     tr_svg = []

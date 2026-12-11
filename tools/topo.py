@@ -327,6 +327,11 @@ def join_roads(segs, snap=28, spur=45):
     return [l for l in lines if L(l) >= 30]
 
 
+def zlink(zid, svg):
+    """Mark svg as a link to another zone's map (the viewer opens it on click)."""
+    return f'<g class="zl" data-zone="{zid}">{svg}</g>' if zid and svg else svg
+
+
 def lay(name, svg):
     """Wrap svg in a layer group the viewer can switch on and off (class L-<name>)."""
     return f'<g class="L-{name}">{svg}</g>' if svg else ''
@@ -607,8 +612,8 @@ def render_topo(site, m, out_dir):
         pos[id(it)] = S(u, v)
     pois = []                                   # every point of interest, for the viewer's hover popup
 
-    def poi(X, Y, name, sub, kind):
-        pois.append([round(X, 1), round(Y, 1), name, sub, kind])
+    def poi(X, Y, name, sub, kind, zone=None):
+        pois.append([round(X, 1), round(Y, 1), name, sub, kind] + ([zone] if zone else []))
 
     # mob areas (where a kind of mob roams) and known patrol paths, from the markers' drawn shapes
     shapes = []
@@ -832,11 +837,12 @@ def render_topo(site, m, out_dir):
         seen.append((dest, X, Y))
         X, Y = min(max(X, 22), W - 22), min(max(Y, 22), H - 22)
         glyph = '★' if tele else ARROW.get(it.get('arrow') or it.get('direction') or '', '→')
-        sym.append(lay('exits', sym_disc(X, Y, C['exit'], 13, glyph, 15)))
-        poi(X, Y, dest, 'Teleporter' if tele else 'Zone line', 'exit')
+        zid = R.exit_zone(it, dest, m['id'])
+        sym.append(lay('exits', zlink(zid, sym_disc(X, Y, C['exit'], 13, glyph, 15))))
+        poi(X, Y, dest, 'Teleporter' if tele else 'Zone line', 'exit', zid)
         boxes.add((X - 15, Y - 15, X + 15, Y + 15))
         side = ('left', 'below', 'above', 'right') if X > W * .8 else ('right', 'below', 'above', 'left')
-        txt.append(lay('exits', place_block(boxes, [(dest, 17, 'Bold', C['ink']), ('zone line', 12, 'Regular', C['sub'])], X, Y, 14, side)))
+        txt.append(lay('exits', zlink(zid, place_block(boxes, [(dest, 17, 'Bold', C['ink']), ('zone line', 12, 'Regular', C['sub'])], X, Y, 14, side))))
 
     # portals and Exodus spots
     done_p = []
@@ -1064,7 +1070,7 @@ def render_topo(site, m, out_dir):
     OV = min(max(17 / k0, 22), 80)               # about 17 screen pixels at that scale
     ob = Boxes(W, H)
     pad_ = 7 / k0
-    for X, Y, nm_, sub_, kd_ in pois:
+    for X, Y, nm_, sub_, kd_, *_ in pois:
         if sub_ != 'Area':                       # an area's name goes on the area itself
             ob.add((X - pad_, Y - pad_, X + pad_, Y + pad_))
     gsz = OV * .7
@@ -1082,10 +1088,10 @@ def render_topo(site, m, out_dir):
     over = [lay('grid', ''.join(gfar))]
     big_places = sorted([p_ for p_ in places if p_.get('priority', 0) >= 70], key=lambda p_: -p_.get('priority', 0))
     marks = sorted([p_ for p_ in places if p_.get('priority', 0) < 70], key=lambda p_: -p_.get('priority', 0))
-    cands = ([(*pos[id(p_)], p_['name'], 1.2, 'Bold', 'places', True) for p_ in big_places]
-             + [(X, Y, nm, .95, 'Bold', 'exits', False) for X, Y, nm, sub, kd in pois if kd == 'exit']
-             + [(*pos[id(p_)], p_['name'], .85, 'SemiBold', 'places', False) for p_ in marks])
-    for X, Y, nm, f_, w_, layer_, centred in cands:
+    cands = ([(*pos[id(p_)], p_['name'], 1.2, 'Bold', 'places', True, None) for p_ in big_places]
+             + [(q[0], q[1], q[2], .95, 'Bold', 'exits', False, q[5] if len(q) > 5 else None) for q in pois if q[4] == 'exit']
+             + [(*pos[id(p_)], p_['name'], .85, 'SemiBold', 'places', False, None) for p_ in marks])
+    for X, Y, nm, f_, w_, layer_, centred, zid_ in cands:
       done_ = False
       for sz in (OV * f_, OV * f_ * .85):
         if done_:
@@ -1101,8 +1107,8 @@ def render_topo(site, m, out_dir):
             b_ = (x0, ty - sz * .8, x0 + bw, ty + sz * .25)
             if ob.free(b_, pad=sz * .15):
                 ob.add(b_)
-                over.append(lay(layer_, f'<text x="{tx:.0f}" y="{ty:.0f}" {tattr(round(sz), w_)} text-anchor="{anc}" fill="{C["label"]}" '
-                                        f'paint-order="stroke" stroke="{C["halo"]}" stroke-width="{sz * .16:.1f}" stroke-linejoin="round">{escape(nm)}</text>'))
+                over.append(lay(layer_, zlink(zid_, f'<text x="{tx:.0f}" y="{ty:.0f}" {tattr(round(sz), w_)} text-anchor="{anc}" fill="{C["label"]}" '
+                                        f'paint-order="stroke" stroke="{C["halo"]}" stroke-width="{sz * .16:.1f}" stroke-linejoin="round">{escape(nm)}</text>')))
                 done_ = True
                 break
 
