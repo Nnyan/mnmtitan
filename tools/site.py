@@ -83,6 +83,9 @@ HEAD_CSS = """header{position:sticky;top:0;z-index:30;background:var(--card);bor
 .btn{font:inherit;font-weight:600;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);padding:4px 10px;cursor:pointer;line-height:1.2}
 .btn:hover{background:#f1ede6}.btn[aria-expanded=true],.btn[aria-expanded=true]:hover{background:var(--ink);color:#fff;border-color:var(--ink)}.btn.sm{padding:1px 8px;font-size:13px}
 .zoom{display:flex;gap:4px}
+.pagebtns{display:flex;gap:8px;justify-content:flex-end;flex:none;width:236px}   /* the same width on every page, so headers wrap alike */
+.pagebtns:empty{visibility:hidden}
+.pagebtns :is(.btn,summary){height:34px;display:flex;align-items:center}
 .search{position:relative}
 .search input{font:inherit;padding:6px 12px;width:300px;border:1px solid var(--line);border-radius:8px;background:#fbfaf8}
 .results{position:absolute;top:40px;left:0;width:520px;max-height:70vh;overflow:auto;background:var(--card);border:1px solid var(--line);
@@ -128,7 +131,7 @@ a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
 .wkey ul{list-style:none;margin:0;padding:0}.wkey li{display:flex;justify-content:space-between;gap:8px;padding:1px 0}
 .wkey li small{color:var(--accent);font-weight:600}.wkey .credit{margin:16px 0 0;padding:0}
 .keybtn{display:none}
-#wchip{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);z-index:4;background:var(--ink);color:#fff;font-weight:600;
+#wchip{position:absolute;left:14px;bottom:14px;z-index:4;background:var(--ink);color:#fff;font-weight:600;
  padding:7px 16px;border-radius:20px;box-shadow:0 4px 14px #0004;white-space:nowrap}#wchip:hover{text-decoration:none;background:#000}#wchip[hidden]{display:none}
 @media (max-width:860px){.keybtn{display:inline-block;margin-left:auto}.wkey{display:none;position:absolute;right:0;top:0;width:min(320px,92vw);z-index:5;box-shadow:-8px 0 24px #0003}
  .world.keyopen .wkey{display:block}}
@@ -374,10 +377,10 @@ def map_tools(stem):
             f'<details class="menu right noprint"><summary>Download</summary><div class="panel dl-panel">{dl}</div></details>')
 
 
-def header_html(head_right, zid=''):
+def header_html(head_right, zid='', page_btns=''):
     return (f'<header><a class="brand" href="index.html">MnM Titan</a>{ZONES_MENU}'
             f'<a class="navlink noprint" href="index.html{"#from=" + zid if zid else ""}">World map</a><a class="navlink noprint" href="items.html">Items</a>'
-            f'{SEARCHBOX}<span class="spacer"></span>{head_right}</header>')
+            f'{SEARCHBOX}<span class="spacer"></span><div class="pagebtns noprint">{page_btns}</div>{head_right}</header>')
 
 
 def zone_bar(title, z, zid, style=None, tabs=''):
@@ -396,9 +399,9 @@ def zone_bar(title, z, zid, style=None, tabs=''):
             + (f'<span class="tabs">{tabs}</span>' if tabs else '') + seg + '</div>')
 
 
-def page(title, head_right, body, viewer=False, zid=''):
+def page(title, head_right, body, viewer=False, zid='', page_btns=''):
     return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<title>{escape(title)}</title><style>{CSS}</style></head><body>{header_html(head_right, zid)}{body}'
+            f'<title>{escape(title)}</title><style>{CSS}</style></head><body>{header_html(head_right, zid, page_btns)}{body}'
             f'<script src="search-index.js?v={STAMP}"></script><script>{SEARCH_JS}{MENU_JS}</script>'
             f'{"<script>" + VIEWER_JS + "</script>" if viewer else ""}</body></html>')
 
@@ -467,14 +470,14 @@ def topo_page(out, zid, zones, by_zone, sheets):
     stem = Path(sheets[0]['file']).stem
     dl = f'<a href="topo/{zid}.topo.svg">SVG (topographic sheet)</a>' + ''.join(
         f'<a href="print/{stem}.{k}.pdf">PDF, classic ({lab})</a>' for k, lab in pdf_links(stem))
-    right = (''.join(f'<button class="btn noprint" data-card="{c}" aria-expanded="false" aria-controls="{c}">{lab}</button>'
-                     for c, lab in (('lay', 'Layers'), ('leg', 'Legend'), ('mob', 'Mobs')))
-             + '<div class="zoom noprint"><button class="btn" id="zi" title="Zoom in (+)">+</button>'
+    cards = ''.join(f'<button class="btn noprint" data-card="{c}" aria-expanded="false" aria-controls="{c}">{lab}</button>'
+                    for c, lab in (('lay', 'Layers'), ('leg', 'Legend'), ('mob', 'Mobs')))
+    right = ('<div class="zoom noprint"><button class="btn" id="zi" title="Zoom in (+)">+</button>'
                '<button class="btn" id="zo" title="Zoom out (−)">−</button><button class="btn" id="zf" title="Fit (0)">Fit</button></div>'
              f'<details class="menu right noprint"><summary>Download</summary><div class="panel dl-panel">{dl}</div></details>')
     html = TOPO_TEMPLATE.read_text(encoding='utf8').replace('<title>Topographic zone maps</title>', f'<title>{escape(title)} · MnM Titan</title>', 1)
     # the site's header and title bar in place of the trial header, styled exactly as on the other pages
-    html = re.sub(r'<header class="tp">.*?</header>', lambda _: header_html(right, zid) + zone_bar(title, z, zid, 'topo'), html, count=1, flags=re.S)
+    html = re.sub(r'<header class="tp">.*?</header>', lambda _: header_html(right, zid, cards) + zone_bar(title, z, zid, 'topo'), html, count=1, flags=re.S)
     css = (FONTS + 'header,.bar{--ink:#22201c;--sub:#6b6359;--line:#e3ded5;--card:#fff;--accent:#9a3a1e;'
            "font:15px/1.45 Inter,'Segoe UI',Helvetica,Arial,sans-serif;color:var(--ink)}"
            'header a,.bar a{color:var(--accent);text-decoration:none}' + HEAD_CSS
@@ -590,7 +593,7 @@ def main(out):
             body = (bar + f'<div id="view"{" data-legend=1" if legend else ""}>{svg_text}<a id="wchip" class="noprint" href="index.html#from={zid}" hidden>↗ World map</a></div>'
                     + (f'<p class="hint noprint" style="text-align:center;margin:4px">Legend below ↓</p>' if legend else '')
                     + legend + f'<p class="credit">{WIKI_CREDIT} Unofficial fan map.</p>')
-            write_atomic(out / f'{name}.html', page(r['title'], layers_menu(svg_text) + map_tools(Path(r['file']).stem), body, viewer=True, zid=zid))
+            write_atomic(out / f'{name}.html', page(r['title'], map_tools(Path(r['file']).stem), body, viewer=True, zid=zid, page_btns=layers_menu(svg_text)))
         if zid in TOPO:
             write_atomic(out / f'{zid}.html', topo_page(out, zid, zones, by_zone, sheets))
 
