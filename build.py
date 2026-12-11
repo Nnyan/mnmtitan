@@ -157,8 +157,11 @@ def data_commit():
 
 def code_hash():
     h = hashlib.sha256()
-    for p in sorted([ROOT / 'build.py', ROOT / 'sources.json', *TOOLS.glob('*.py'), *(ROOT / 'extras').glob('*.json')]):
-        h.update(p.name.encode()); h.update(p.read_bytes())
+    # everything that shapes the output: scripts, page templates (tools/topo-preview/), hand data and fonts
+    files = [ROOT / 'build.py', ROOT / 'sources.json', *(ROOT / 'extras').glob('*.json'), *(ROOT / 'fonts').glob('*'),
+             *(p for p in TOOLS.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.pyc')]
+    for p in sorted(files):
+        h.update(p.relative_to(ROOT).as_posix().encode()); h.update(p.read_bytes())
     return h.hexdigest()[:16]
 
 
