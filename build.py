@@ -224,11 +224,13 @@ def build(a, cfg):
     (OUT / 'fonts').mkdir(exist_ok=True)
     for f in (ROOT / 'fonts').glob('*.sub.woff2'):
         shutil.copy(f, OUT / 'fonts' / f.name)
-    shutil.copy(ROOT / 'fonts' / 'OFL-Kalam.txt', OUT / 'fonts')
+    for lic in ('OFL-Kalam.txt', 'OFL-Inter.txt'):
+        shutil.copy(ROOT / 'fonts' / lic, OUT / 'fonts')
     if not getattr(a, 'fetched', False):
         sources.fetch_markers(offline=a.offline, log=say)
     py('zones_meta.py', SRC, OUT)
     py('render.py', SRC, OUT, *a.zones)
+    py('topo.py', SRC, OUT, '--site', *a.zones)   # topographic sheets: the zone pages of every zone this style can draw
     py('overview.py', SRC, OUT)
     if cfg['drops']:
         py('drops.py', SRC, OUT, *drops_flags(a, cfg))

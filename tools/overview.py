@@ -123,7 +123,10 @@ def main(site, out):
         # ---- zone shapes
         for z, p in sorted(P.items(), key=lambda kv: -kv[1].area):
             t = zones[z]['type']
-            a(f'<path d="{poly_path(p, lambda x, y: (x, y), seed_of(z))}" fill="{TYPE_COL[t]}" stroke="{TYPE_EDGE[t]}" stroke-width="3"/>')
+            d = poly_path(p, lambda x, y: (x, y), seed_of(z))
+            shape = f'<path class="zone" d="{d}" fill="{TYPE_COL[t]}" stroke="{TYPE_EDGE[t]}" stroke-width="3"/>'
+            # the whole shape opens the zone's map, not just its name
+            a(f'<a xlink:href="{z}.html" href="{z}.html"><title>{escape(zones[z]["title"])}</title>{shape}</a>' if zones[z]['mapped'] else shape)
 
         # boat links are shown as tags at each stop, so know them before laying anything out
         boats = {}
@@ -294,11 +297,12 @@ def main(site, out):
     W, H = PANEL_W + 620, y_off + 50
     head = []
     fonts_css = ''.join(
-        f"@font-face{{font-family:'Kalam';font-weight:{wt};src:url(data:font/woff2;base64,"
+        f"@font-face{{font-family:'Inter';font-weight:{wt};font-style:{st};src:url(data:font/woff2;base64,"
         f"{base64.b64encode((FONTS / f).read_bytes()).decode()}) format('woff2');}}"
-        for f, wt in (('Kalam-Regular.sub.woff2', 400), ('Kalam-Bold.sub.woff2', 700)))
+        for f, wt, st in (('Inter-Regular.sub.woff2', 400, 'normal'), ('Inter-Bold.sub.woff2', 700, 'normal'),
+                          ('Inter-Italic.sub.woff2', 400, 'italic')))
     head.append(f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 {W:.0f} {H:.0f}" '
-                f'width="{W:.0f}" height="{H:.0f}" font-family="Kalam, \'Segoe Print\', cursive">')
+                f'width="{W:.0f}" height="{H:.0f}" font-family="Inter, \'Segoe UI\', Helvetica, Arial, sans-serif">')
     head.append(f'<style>{fonts_css} a:hover path.card{{stroke-width:4}} a:hover text{{text-decoration:underline}}</style><defs>'
                 '<filter id="paper"><feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="3" seed="2"/>'
                 '<feColorMatrix values="0 0 0 0 0.35  0 0 0 0 0.28  0 0 0 0 0.15  0 0 0 -0.9 0.62"/><feComposite in2="SourceGraphic" operator="in"/></filter>'

@@ -90,23 +90,29 @@ You can also skip the server and just open `out/index.html` straight from disk.
 
 ## Browsing
 
-`out/index.html` lists every zone with its recommended level, mob levels, portal types and connections. Each
-zone page shows the map as SVG, so it stays sharp at any zoom: scroll to zoom, drag to pan, double-click to fit,
-and use the floor tabs for multi-level dungeons. `overview.html` is the zone-connection map.
+`out/index.html` opens on the zone connection map: click any zone to open its map. The **Zones** menu in the
+header lists every zone by type (cities, outdoor zones, dungeons) with its recommended level, and filters as you
+type.
+
+Each zone page shows the map as SVG, so it stays sharp at any zoom. The map fills the window and resizes with it.
+Scroll, pinch or double-click to zoom towards the pointer (shift-double-click zooms out), drag to pan, and use
+**+**, **−** and **Fit** (or the `+`, `-` and `0` keys). Floor tabs switch levels in multi-level dungeons. The
+legend is a normal section below the map, so zooming the map leaves it alone: click any entry to find it on the
+map. **Download** has the PNG, the full SVG sheet, the PDFs (when built) and Print.
 
 ### Layers
 
-Each zone page has a **☰ Layers** panel, so you can switch off what you don't need. The layers are place names,
-camps, camp levels, named mobs, named labels, outlier flags, hazards, NPCs and vendors, services, secrets,
-teleporters and stairs, exits, portals, grid, compass and legend. The panel also has presets:
+The **Layers** menu in the header switches off what you don't need: place names, camps, camp levels, named mobs,
+named labels, outlier flags, hazards, NPCs and vendors, services, secrets, teleporters and stairs, exits, portals,
+grid and compass. It also has presets:
 
 * **Clean**: terrain, exits and grid only.
 * **Hunting**: camps, named mobs, levels, outliers, portals and exits.
 * **Town**: places, NPCs, services and teleporters.
 * **All**: everything.
 
-Your choice is remembered from page to page, and the *print* button prints what you see. The ready-made PDFs
-always include every layer.
+Your choice is remembered from page to page, and Print prints what you see. The ready-made PDFs and PNGs always
+include every layer, and the legend.
 
 ### Search
 
@@ -152,6 +158,46 @@ You can also print straight from a zone page with the *print* button (the page s
 Builds only redo what changed: unchanged sheets keep their SVG, PNG and PDFs (add `--all` to `tools/topng.py` or
 `tools/topdf.py` to force them). Files are swapped in whole, so a server never shows a half-built page, and only
 one build or update runs at a time (`.build.lock`).
+
+### Topographic zone pages
+
+Every single-floor outdoor zone (9 so far) opens in the topographic style described below. Its classic hand-drawn
+map, with the PNG, PDF and print downloads, is one click away under **Classic map**. Cities, dungeons and
+multi-floor zones keep the classic page for now. The build draws these sheets itself (`topo.py --site`, into
+`out/topo/`).
+
+
+`tools/topo.py` draws a second style of sheet: a true top-down plan in game metres with contour lines (every 5 m,
+labelled every 25 m), hill shading, a real coastline with shallow water, and labels that sit on the map with no
+boxes. Named mobs are named at their spawn spot and camps sit off to the side on a thin leader line; levels are
+in the key's "Mobs and levels" list. The MnM Atlas draws its terrain at a slant, lifting each point up the page by
+its height, so this style drops that slant and moves every marker to match. Heights only exist for ground a
+player can reach, so cliffs and mountains have no contours: they get a soft, partly see-through brown relief instead, a darker step
+of the high-ground colour. It is made up (rising gently from the edge of walkable ground) and only shows that
+nobody can go there.
+
+Everything on the sheet sits in a layer (`L-areas`, `L-paths`, `L-roads`, `L-camps`, `L-named`, `L-npcs`,
+`L-exits`, `L-places`, `L-contours`, `L-grid`) a viewer can hide. Mob areas and patrol paths come from the shapes
+drawn on MnM Atlas markers. Roads are traced from the atlas map art by `tools/roads.py` (tuned on desert art for
+now; the result is cached in `out/cache/`) and drawn solid teal. Gaps, and the way on to zone lines and big places
+the art shows no road to, are estimated as the gentlest walkable path and drawn dashed amber. Short winding pieces
+are dropped as marks in the art. A zone can also have hand-drawn additions in
+`extras/<zone>.topo.json`: mob areas built from written descriptions (the walkable ground near named places) and
+cliffs where other sources disagree with the walk data, each with its source and a credit that goes on the sheet.
+
+To draw sheets by hand for a look before a build (they land in `out/trial/`, with a preview):
+
+    .venv/bin/python tools/topo.py src/mnmatlas out vale-of-zintar
+    .venv/bin/python tools/topng.py out trial/vale-of-zintar.topo.svg
+
+The sheet lands in `out/trial/`. Each run also writes a ready-made viewer to `out/trial/preview/`: serve that
+folder (`python3 -m http.server`), or open `out/trial/topo-maps.html`, one file with every sheet inside that
+works straight from disk. The map fills the window. **Layers**, **Legend** and **Mobs** open as small cards over it.
+Mobs are coloured by level band (the Legend shows the colours), and the Mobs card lists every camp under its name;
+click one to find it on the map. Zoomed out, the map shows big area, zone-line and landmark names instead of the
+small labels, and pointing at any marker shows its name in a popup. Project
+notes for whoever works on this next (goals, history, sources, how it fits together) are in
+[`docs/PROJECT.md`](docs/PROJECT.md). Its labels use Inter (SIL Open Font License, `fonts/OFL-Inter.txt`).
 
 ## Adding missing spots
 

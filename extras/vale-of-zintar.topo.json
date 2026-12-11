@@ -1,0 +1,131 @@
+{
+ "_about": "Hand-drawn additions for the topographic sheet (tools/topo.py). 'areas' are where kinds of mobs roam, drawn as the walkable ground within radius_m metres of the named places or markers ('near'), optionally stretched extend_north_m metres to the north. 'cliffs' are outlines in world metres [x, z]: the ground inside that is lower than below_m (if given) is drawn as ground nobody can reach. Each says where it comes from.",
+ "credit": "Mob areas drawn from the location notes on monstersandmemories.wiki; Keeper's Bight valley walls after Ganderdot's Vale of Zintar map and the MnM Atlas map art.",
+ "areas": [
+  {
+   "name": "Sand giants",
+   "group": "camp",
+   "near": [
+    "Sand Giant City",
+    "Sand giants"
+   ],
+   "radius_m": 330,
+   "source": "monstersandmemories.wiki: Giant Castle (the named giants); MnM Atlas: the Sand Giant City at the head of the vale"
+  },
+  {
+   "name": "Giant fishers",
+   "group": "camp",
+   "near": [
+    "Fisher Rock",
+    "Giant fishing camp"
+   ],
+   "radius_m": 110,
+   "source": "monstersandmemories.wiki: Fisher Rock Sand Giant area"
+  },
+  {
+   "name": "Beach giants",
+   "group": "camp",
+   "near": [
+    "Beach giants",
+    "Hemalmula the Hunter",
+    "Rami Al-Qawwaasr"
+   ],
+   "radius_m": 200,
+   "source": "monstersandmemories.wiki: along the coast, close to the Fallen Pass zone line; coast by the fishing racks"
+  },
+  {
+   "name": "Corrupted Ashira",
+   "group": "camp",
+   "near": [
+    "Putrid Oasis",
+    "Corrupted Ashira camp"
+   ],
+   "radius_m": 420,
+   "source": "monstersandmemories.wiki: south-east part of the zone, roaming near the white pyramid (levels 25-27)"
+  },
+  {
+   "name": "Cave creepers",
+   "group": "camp",
+   "near": [
+    "Bat Cave"
+   ],
+   "radius_m": 150,
+   "source": "monstersandmemories.wiki: Bat caves (levels 24-26)"
+  },
+  {
+   "name": "Dustrend orcs",
+   "group": "camp",
+   "near": [
+    "Copper Mine",
+    "Orc camps"
+   ],
+   "radius_m": 190,
+   "source": "monstersandmemories.wiki: Orc Cave; MnM Atlas: orc camps around the Copper Mine and its cave"
+  },
+  {
+   "name": "Tomb burrowers",
+   "group": "camp",
+   "near": [
+    "Termite Mounds",
+    "Tomb burrowers"
+   ],
+   "radius_m": 170,
+   "source": "MnM Atlas: among the termite mounds"
+  },
+  {
+   "name": "Bloodfang",
+   "group": "named",
+   "near": [
+    "Snake Den"
+   ],
+   "extend_north_m": 520,
+   "radius_m": 120,
+   "source": "monstersandmemories.wiki: roams in the southern part of the zone, between the snake den and to the north"
+  }
+ ],
+ "cliffs": [
+  {
+   "name": "West wall of the Keeper's Bight valley",
+   "world": [
+    [
+     4340,
+     500
+    ],
+    [
+     4500,
+     472
+    ],
+    [
+     4700,
+     482
+    ],
+    [
+     4900,
+     445
+    ],
+    [
+     5050,
+     432
+    ],
+    [
+     5300,
+     432
+    ],
+    [
+     5300,
+     1350
+    ],
+    [
+     4600,
+     1350
+    ],
+    [
+     4340,
+     1050
+    ]
+   ],
+   "source": "Ganderdot's Vale of Zintar map and the MnM Atlas map art show high cliffs here; the walk data has low ground",
+   "below_m": 52
+  }
+ ]
+}
