@@ -105,7 +105,10 @@ and key (`#sheet-title`, `#sheet-key`, `.sheet-margin`), which the page hides. T
 `out/overview-key.json` and shown in a steady side panel (`aside.wkey`; a Key button opens it on phones). The site
 viewer's cover mode (`#view data-fit="cover"`, or `"cover-top"` for the world map, which starts at the top) fills
 the window, zooms out no further than the whole map and never pans off it. Classic zone pages use it too, so every
-map fills the window the same way. `index.html#from=<zone>` outlines that zone in red and centres on it: the header's World
+map fills the window the same way. On classic sheets the numbered badges, travel and portal
+medallions (`.bdg`) keep a steady size on screen (CSS scale `--bs` = min(.75, .75 × sheet units per screen pixel),
+set by the viewer), and level/name tags, travel pills and leader dots (`.lbl`, `--ls`) grow with the map only to
+1.4×, shrinking towards their own marker (`transform-origin` on each). Prints and PDFs are unchanged. `index.html#from=<zone>` outlines that zone in red and centres on it: the header's World
 map link and the "World map" button that appears on a fully zoomed-out zone map both go there.
 
 **Zone theme colours.** `zones_meta.THEME` gives each zone a light colour (`theme(zid)`; unlisted zones get one from
@@ -395,7 +398,7 @@ This feedback came from several rounds on the Vale of Zintar topo sheet. Keep to
 
 | Commit | What |
 |---|---|
-| (next) | Classic zone maps fill the window like the topographic ones |
+| (next) | Classic zone maps fill the window like the topographic ones; their markers keep a steady size on screen |
 | a8213e2 | World map fills the window with a steady key panel, zone theme colours (world and topo maps), World map link and button, zone highlight |
 | 368132e | Same header and title bar on both map styles; shallows drawn as water on classic maps |
 | e423d08 | Zone-line names on every map open the zone they lead to |

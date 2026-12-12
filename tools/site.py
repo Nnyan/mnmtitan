@@ -122,6 +122,8 @@ a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
 #view>svg{display:block;width:100%;height:100%;user-select:none}
 #view .zone{cursor:pointer}#view a:hover .zone{filter:brightness(.93)}
 #view.split :is(#sheet-title,#sheet-key,.sheet-margin){display:none}
+#view .bdg{transform-box:fill-box;transform-origin:center;transform:scale(var(--bs,1))}
+#view .lbl{transform-box:view-box;transform:scale(var(--ls,1))}   /* origin: the marker it belongs to (set on each tag) */   /* level tags: grow with the map to 1.4x, then hold */
 @keyframes here{50%{stroke-opacity:.35}}
 #view .here :is(path.zone,path.card){stroke:#d92d20;stroke-width:8;animation:here 1.6s ease-in-out 4}
 .world{display:flex;position:relative}.world #view{flex:1;min-width:0;border-bottom:0}
@@ -229,7 +231,8 @@ const chip=document.getElementById('wchip');
 sv.removeAttribute('width');sv.removeAttribute('height');sv.setAttribute('preserveAspectRatio','xMidYMid meet');
 let vb={...home},cw=1,ch=1,fitW=home.w;
 function maxW(){return cover?Math.max(home.w,home.h*cw/ch):fitW*1.5}
-function set(){sv.setAttribute('viewBox',vb.x+' '+vb.y+' '+vb.w+' '+vb.h);if(chip)chip.hidden=vb.w<maxW()*.98}
+// markers keep a steady size on screen: they shrink back as you zoom in instead of growing over the map
+function set(){sv.setAttribute('viewBox',vb.x+' '+vb.y+' '+vb.w+' '+vb.h);sv.style.setProperty('--bs',Math.min(.75,.75*vb.w/cw));sv.style.setProperty('--ls',Math.min(1,1.4*vb.w/cw));if(chip)chip.hidden=vb.w<maxW()*.98}
 function clamp(){const minW=Math.max(120,home.w/14),maxW=cover?Math.max(home.w,home.h*cw/ch):fitW*1.5;
  if(vb.w<minW){const k=minW/vb.w,cx=vb.x+vb.w/2,cy=vb.y+vb.h/2;vb.w*=k;vb.h*=k;vb.x=cx-vb.w/2;vb.y=cy-vb.h/2}
  if(vb.w>maxW){const k=maxW/vb.w,cx=vb.x+vb.w/2,cy=vb.y+vb.h/2;vb.w*=k;vb.h*=k;vb.x=cx-vb.w/2;vb.y=cy-vb.h/2}
