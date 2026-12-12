@@ -594,7 +594,7 @@ def render_level(z: Zone, lvl, out_dir: Path):
                 a(f'<path class="L-{c["g"]}" d="{d}" fill="none" stroke="{col}" stroke-width="3" stroke-dasharray="1 7" '
                   f'stroke-linecap="round" opacity=".85"/>')
                 ex_, ey_ = ptsw[-1]
-                a(f'<circle class="L-{c["g"]}" cx="{ex_:.1f}" cy="{ey_:.1f}" r="4" fill="{col}" opacity=".85"/>')
+                a(f'<circle class="L-{c["g"]} lbl" style="transform-origin:{ex_:.0f}px {ey_:.0f}px" cx="{ex_:.1f}" cy="{ey_:.1f}" r="4" fill="{col}" opacity=".85"/>')
 
     # place labels (districts/buildings), priority order with collision
     boxes = [(c['bx'] - c['rad'], c['by'] - c['rad'], c['bx'] + c['rad'], c['by'] + c['rad']) for c in clusters]
@@ -626,7 +626,8 @@ def render_level(z: Zone, lvl, out_dir: Path):
             if 0 <= b[0] and b[2] <= W and not hit(b):
                 boxes.append(b)
                 lay = 'L-names' if c['g'] == 'named' else 'L-levels'
-                tag_svg.append(f'<text class="halo {lay}" x="{tx:.0f}" y="{ty:.0f}" font-size="{size}" font-weight="700" text-anchor="{anc}" fill="{colr}">{escape(text)}</text>')
+                # the web viewer shrinks the tag towards its badge as you zoom in, so it stays beside it
+                tag_svg.append(f'<text class="halo lbl {lay}" style="transform-origin:{bx:.0f}px {by:.0f}px" x="{tx:.0f}" y="{ty:.0f}" font-size="{size}" font-weight="700" text-anchor="{anc}" fill="{colr}">{escape(text)}</text>')
                 break
 
     ex_svg = []
@@ -638,9 +639,9 @@ def render_level(z: Zone, lvl, out_dir: Path):
         boxes.append((X - R, Y - R, X + R, Y + R))
         finds.append(dict(name=label, kind='Portal', x=X, y=Y, ref=gridref(X, Y), layer='portals'))
         ex_svg.append('<g class="L-portals">')
-        ex_svg.append(f'<circle cx="{X:.0f}" cy="{Y:.0f}" r="{R + 7}" fill="none" stroke="{col}" stroke-width="2" stroke-dasharray="5 3"/>'
+        ex_svg.append(f'<g class="bdg"><circle cx="{X:.0f}" cy="{Y:.0f}" r="{R + 7}" fill="none" stroke="{col}" stroke-width="2" stroke-dasharray="5 3"/>'
                       f'<circle cx="{X:.0f}" cy="{Y:.0f}" r="{R}" fill="{col}" stroke="#fff" stroke-width="3"/>'
-                      f'<text x="{X:.0f}" y="{Y + R * .42:.0f}" font-size="{R + 4}" font-weight="700" text-anchor="middle" fill="#fff">{letter}</text>')
+                      f'<text x="{X:.0f}" y="{Y + R * .42:.0f}" font-size="{R + 4}" font-weight="700" text-anchor="middle" fill="#fff">{letter}</text></g>')
         size = 17; wdt = tw(label, size, True) + 14
         for bx, by in ((X + R + 10, Y - 13), (X - R - 10 - wdt, Y - 13), (X - wdt / 2, Y + R + 10), (X - wdt / 2, Y - R - 36)):
             bx = min(max(bx, 2), W - wdt - 2); by = min(max(by, 2), H - 28)
@@ -708,16 +709,16 @@ def render_level(z: Zone, lvl, out_dir: Path):
                           ref=gridref(X, Y), layer='travel', note=mk.get('note', '')))
         tr_svg.append('<g class="L-travel">')
         fs = 15 if len(sym) == 1 else 12
-        tr_svg.append(f'<circle cx="{X:.0f}" cy="{Y:.0f}" r="{R}" fill="{col if tele else "#fff"}" stroke="{col}" stroke-width="3"/>'
-                      f'<text x="{X:.0f}" y="{Y + fs * .36:.0f}" font-size="{fs}" font-weight="700" text-anchor="middle" fill="{"#fff" if tele else col}">{escape(sym)}</text>')
+        tr_svg.append(f'<g class="bdg"><circle cx="{X:.0f}" cy="{Y:.0f}" r="{R}" fill="{col if tele else "#fff"}" stroke="{col}" stroke-width="3"/>'
+                      f'<text x="{X:.0f}" y="{Y + fs * .36:.0f}" font-size="{fs}" font-weight="700" text-anchor="middle" fill="{"#fff" if tele else col}">{escape(sym)}</text></g>')
         if tag:
             size = 15; wdt = tw(tag, size, True) + 16
             for bx, by in ((X + R + 6, Y - 11), (X - R - 6 - wdt, Y - 11), (X - wdt / 2, Y + R + 5), (X - wdt / 2, Y - R - 27)):
                 bx = min(max(bx, 2), W - wdt - 2); by = min(max(by, 2), H - 24)
                 if not hit((bx, by, bx + wdt, by + 22)):
                     boxes.append((bx, by, bx + wdt, by + 22))
-                    tr_svg.append(f'<rect x="{bx:.0f}" y="{by:.0f}" width="{wdt:.0f}" height="22" rx="11" fill="{col}" opacity=".92"/>'
-                                  f'<text x="{bx + wdt / 2:.0f}" y="{by + 16:.0f}" font-size="{size}" font-weight="700" text-anchor="middle" fill="#fff">{escape(tag)}</text>')
+                    tr_svg.append(f'<g class="lbl" style="transform-origin:{X:.0f}px {Y:.0f}px"><rect x="{bx:.0f}" y="{by:.0f}" width="{wdt:.0f}" height="22" rx="11" fill="{col}" opacity=".92"/>'
+                                  f'<text x="{bx + wdt / 2:.0f}" y="{by + 16:.0f}" font-size="{size}" font-weight="700" text-anchor="middle" fill="#fff">{escape(tag)}</text></g>')
                     break
         tr_svg.append('</g>')
         trav_rows.append((0 if tele else 1, lab or '', sym, col, tele, tag or mk['name'], gridref(X, Y)))
@@ -757,8 +758,9 @@ def render_level(z: Zone, lvl, out_dir: Path):
         a(f'<g class="L-{c["g"]}">')
         if (bx, by) != (X, Y):
             a(f'<line x1="{X:.1f}" y1="{Y:.1f}" x2="{bx:.1f}" y2="{by:.1f}" stroke="{col}" stroke-width="1.6"/>')
-            a(f'<circle cx="{X:.1f}" cy="{Y:.1f}" r="3.2" fill="{col}"/>')
+            a(f'<circle class="lbl" style="transform-origin:{X:.0f}px {Y:.0f}px" cx="{X:.1f}" cy="{Y:.1f}" r="3.2" fill="{col}"/>')
         dash = ' stroke-dasharray="3 2"' if all(i['mk'].get('approximate') for i in c['items']) else ''
+        a('<g class="bdg">')        # the web viewer keeps badges a steady size on screen (site.py, --bs)
         if c['g'] in ('npc', 'service'):
             a(f'<rect x="{bx - rad:.1f}" y="{by - rad:.1f}" width="{2 * rad}" height="{2 * rad}" rx="4" fill="{col}" stroke="#fff" stroke-width="2"/>')
         elif c['g'] == 'named':
@@ -774,7 +776,7 @@ def render_level(z: Zone, lvl, out_dir: Path):
         if c.get('out'):
             a(f'<g class="L-outliers"><circle cx="{bx + rad:.1f}" cy="{by - rad:.1f}" r="8" fill="#b03a2e" stroke="#fff" stroke-width="1.5"/>'
               f'<text x="{bx + rad:.1f}" y="{by - rad + 5:.1f}" font-size="13" font-weight="700" text-anchor="middle" fill="#fff">!</text></g>')
-        a('</g>')
+        a('</g></g>')
     a(''.join(tag_svg))
 
     a(''.join(tr_svg))
