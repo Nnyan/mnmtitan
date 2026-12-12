@@ -170,7 +170,8 @@ multi-floor zones keep the classic page for now.
 
 Cities on one floor (Night Harbor, Faelindral) open as a **city plan** instead: buildings, walls and streets traced
 from the walk data, buildings tinted by district, and a lettered icon for every vendor, quest giver, trainer, bank,
-inn and stable. Faelindral, a tree city, is drawn as wooden platforms over the forest canopy. The build draws these sheets itself (`topo.py --site`, into
+inn and stable. Faelindral, a tree city, is drawn as separate wooden platforms over the forest canopy, stacked (with shadows) in
+the order the atlas art draws them, joined by their bridges. The build draws these sheets itself (`topo.py --site`, into
 `out/topo/`).
 
 

@@ -187,7 +187,93 @@ def city_plan(meta, col, h, swim):
     return bld, wall & ~bld, open_
 
 
-def city_ground(W, H, tree, land_d, rock_d, shallow_d, bld_d, wall_d, bld_parts=()):
+def tree_decks(site, m):
+    """The platforms of a tree city, read from the atlas map art: ([(x, y, r, trunks)] in atlas pixels, lowest first,
+    and the bridges and walkways between them as a mask with its atlas pixels per mask pixel).
+
+    The walk grid of a tree city is flat (every platform at the same height), but the art draws each platform as a
+    round deck with a dark rim, and where two overlap, the rim of the upper one runs across the lower one. So: the
+    decks are found as circles on the rims (Hough transform), the trunk rings inside them as pale round blobs, and
+    each pair of overlapping decks is put in order by which rim is drawn across the other."""
+    import subprocess
+    from skimage import color as skcolor, transform as sktf
+    tp = (m.get('tilePath') or '').split('/{z}')[0]
+    cz = int(m.get('coordinateZoom') or 4)
+    z_ = cz - 1                                   # half the map's resolution is plenty for circles
+    names = subprocess.run(['git', '-C', str(site), 'ls-files', f'{tp}/{z_}'], capture_output=True, text=True).stdout.split()
+    if not names:
+        return [], None, 1
+    tiles = {}
+    for n in names:
+        f = Path(site) / n
+        data = f.read_bytes() if f.exists() else subprocess.run(['git', '-C', str(site), 'show', f'HEAD:{n}'], capture_output=True).stdout
+        tiles[int(n.split('/')[-2]), int(Path(n).stem)] = Image.open(io.BytesIO(data)).convert('RGB')
+    ts = next(iter(tiles.values())).size[0]
+    im = Image.new('RGB', ((max(x for x, _ in tiles) + 1) * ts, (max(y for _, y in tiles) + 1) * ts))
+    for (x, y), t in tiles.items():
+        im.paste(t, (x * ts, y * ts))
+    B = np.asarray(im).astype(np.float32) / 255
+    k = 2 ** (cz - z_)                            # atlas pixels per art pixel
+    g = B.mean(2)
+    hsv = skcolor.rgb2hsv(B)
+    paper = ndi.binary_opening((hsv[..., 1] < .22) & (g > .8), iterations=2)
+    plat = ndi.binary_opening(ndi.binary_fill_holes(~paper) & ~paper, iterations=3)
+    trunk = ndi.binary_opening((ndi.gaussian_filter(g, 2) > .70) & ~ndi.binary_dilation(paper, iterations=2)
+                               & (ndi.gaussian_filter(hsv[..., 1], 2) > .3), iterations=2)
+    dark = g < .30
+    radii = np.arange(36, 118, 2)
+    acc = sktf.hough_circle(dark & ndi.binary_dilation(plat, iterations=4), radii)
+    _, cx, cy, rr = sktf.hough_circle_peaks(acc, radii, min_xdistance=12, min_ydistance=12, threshold=.3,
+                                            num_peaks=200, total_num_peaks=200)
+    cov = np.zeros(g.shape, bool)
+    sel = []
+    for x, y, r in zip(cx, cy, rr):          # strongest first; a circle mostly on decks already found, or a trunk, is not a deck
+        R_, C_ = skdraw.disk((y, x), r, shape=g.shape)
+        if plat[R_, C_].mean() < .93 or cov[R_, C_].mean() > .6 or trunk[R_, C_].mean() > .45:
+            continue
+        sel.append((int(x), int(y), int(r)))
+        cov[R_, C_] = True
+
+    def rim_across(i, j):                     # how much of deck i's rim is drawn across deck j
+        x, y, r = sel[i]; X, Y, R = sel[j]
+        t = np.linspace(0, 2 * np.pi, 720, endpoint=False)
+        px, py = x + r * np.cos(t), y + r * np.sin(t)
+        ins = (px - X) ** 2 + (py - Y) ** 2 < (R - 6) ** 2
+        if ins.sum() < 8:
+            return None
+        return float(np.mean([dark[int(b) - 1:int(b) + 2, int(a) - 1:int(a) + 2].any() for a, b in zip(px[ins], py[ins])]))
+    n = len(sel)
+    over = []
+    for i in range(n):
+        for j in range(i + 1, n):
+            (xi, yi, ri), (xj, yj, rj) = sel[i], sel[j]
+            if math.hypot(xi - xj, yi - yj) >= ri + rj - 4:
+                continue
+            a, b = rim_across(i, j), rim_across(j, i)
+            if a is not None and b is not None and abs(a - b) > .15:
+                over.append((i, j) if a > b else (j, i))
+    depth = [0] * n
+    for _ in range(n):
+        for u, l in over:
+            depth[u] = max(depth[u], depth[l] + 1)
+    lab, _ = ndi.label(trunk)
+    rings = [(c[1], c[0], math.sqrt(a_ / math.pi)) for c, a_ in
+             zip(ndi.center_of_mass(trunk, lab, range(1, lab.max() + 1)), ndi.sum(trunk, lab, range(1, lab.max() + 1))) if a_ > 300]
+    out = []
+    for d_, (x, y, r) in sorted(zip(depth, sel)):
+        tr_ = [(tx * k, ty * k, tr * k) for tx, ty, tr in rings if math.hypot(tx - x, ty - y) < r - tr * .5]
+        out.append((x * k, y * k, r * k, tr_))
+    disc = np.zeros(g.shape, bool)
+    for x, y, r in sel:
+        R_, C_ = skdraw.disk((y, x), r + 6, shape=g.shape)
+        disc[R_, C_] = True
+    # bridges: the art's woodwork outside the decks (paper, trees' blue roofs and lifts left as they are)
+    bridges = morphology.remove_small_objects(ndi.binary_opening(plat & ~disc, iterations=4), max_size=300)
+    bridges = ndi.binary_dilation(bridges, iterations=12) & plat      # on under the decks they join (drawn first)
+    return out, bridges, k
+
+
+def city_ground(W, H, tree, land_d, rock_d, shallow_d, bld_d, wall_d, bld_parts=(), decks=()):
     """A city's ground, drawn by hand like the classic maps: parchment streets with a paper grain, buildings inked
     and lightly hatched with a slight wobble to their lines, the sea hatched with a ripple along the shore. A tree
     city (TREE_CITY) is wooden decks, casting a shadow on the forest canopy far below."""
@@ -208,11 +294,22 @@ def city_ground(W, H, tree, land_d, rock_d, shallow_d, bld_d, wall_d, bld_parts=
     full = f'width="{W}" height="{H}"'
     if tree:
         o.append(f'<rect {full} fill="{K["canopy"]}"/><rect {full} fill="{K["canopy"]}" filter="url(#ccanopy)"/>')
-        if land_d:
+        if land_d:                               # walkways and bridges (and any deck the art did not show as a circle)
             o.append(f'<path d="{land_d}" fill="#1d2a14" fill-opacity=".55" fill-rule="evenodd" filter="url(#cshadow)"/>'
-                     f'<g filter="url(#cwob)"><path d="{land_d}" fill="{K["deck"]}" fill-rule="evenodd"/>'
+                     f'<path d="{land_d}" fill="{K["deck"]}" fill-rule="evenodd"/>'
                      f'<path d="{land_d}" fill="url(#chd)" fill-rule="evenodd"/>'
-                     f'<path d="{land_d}" fill="none" stroke="{K["deck_line"]}" stroke-width="2.2" stroke-linejoin="round"/></g>')
+                     f'<path d="{land_d}" fill="none" stroke="{K["deck_line"]}" stroke-width="2.2" stroke-linejoin="round"/>')
+        for X, Y, R, rings in decks:             # each deck on its own, lowest first: an upper one shades the ones below
+            o.append(f'<circle cx="{X:.1f}" cy="{Y:.1f}" r="{R:.1f}" fill="#1d2a14" fill-opacity=".5" filter="url(#cshadow)"/>'
+                     f'<circle cx="{X:.1f}" cy="{Y:.1f}" r="{R:.1f}" fill="{K["deck"]}"/>'
+                     f'<circle cx="{X:.1f}" cy="{Y:.1f}" r="{R:.1f}" fill="url(#chd)"/>'
+                     f'<circle cx="{X:.1f}" cy="{Y:.1f}" r="{R - 2.5:.1f}" fill="none" stroke="{K["deck_line"]}" stroke-width="5" '
+                     f'stroke-dasharray="3 {max(6.0, R * .22):.1f}" stroke-opacity=".8"/>'
+                     f'<circle cx="{X:.1f}" cy="{Y:.1f}" r="{R:.1f}" fill="none" stroke="{K["deck_line"]}" stroke-width="2.4"/>')
+            for tx, ty, tr in rings:             # the tree the deck is built around
+                o.append(f'<circle cx="{tx:.1f}" cy="{ty:.1f}" r="{tr:.1f}" fill="#f1d3a2" stroke="{K["deck_line"]}" stroke-width="1.6"/>'
+                         + ''.join(f'<circle cx="{tx:.1f}" cy="{ty:.1f}" r="{tr * f_:.1f}" fill="none" stroke="#b9895a" stroke-width=".9"/>'
+                                   for f_ in (.25, .5, .75)))
         o.append(f'<rect {full} fill="{K["paper"]}" filter="url(#cgrain)" opacity=".25"/>')
         return ''.join(o)
     o.append(f'<rect {full} fill="{K["water"]}"/><rect {full} fill="url(#chw)"/>')
@@ -1388,7 +1485,30 @@ def render_topo(site, m, out_dir, city=False):
     a(f'<g transform="translate({MARGIN},{TOP + MARGIN})">')
     a(f'<g clip-path="url(#mapclip)">')
     if city:
-        a(city_ground(W, H, canopy, mask_path(land, 1.2, 0.7, 10) if canopy else land_d, rock_d, shallow_d, bld_d, wall_d, bld_parts))
+        decks = []
+        walk_d = land_d
+        if canopy:
+            decks_a, bridges_a, k_a = tree_decks(site, m)
+            for X_, Y_, R_, rings_ in decks_a:                # atlas pixels -> sheet
+                cxs, cys = S(*to_plan(X_, Y_))
+                ex_, _ = S(*to_plan(X_ + R_, Y_))
+                sc_ = abs(ex_ - cxs) / R_ if R_ else s
+                decks.append((cxs, cys, R_ * sc_, [(*S(*to_plan(a_, b_)), c_ * sc_) for a_, b_, c_ in rings_]))
+            dm = np.zeros((H, W), bool)
+            for X_, Y_, R_, _ in decks:
+                rr_, cc_ = skdraw.disk((Y_, X_), R_ - 3, shape=dm.shape)
+                dm[rr_, cc_] = True
+            if bridges_a is not None and not any(meta['project']['x'][1:2] + meta['project']['y'][1:2]):
+                # the art's bridges, sampled onto the sheet (a tree city's plan is the atlas map itself, unslanted)
+                yy_, xx_ = np.mgrid[:H, :W]
+                ax_ = ((xx_ + .5) / s + u0) / k_a
+                ay_ = ((yy_ + .5) / s + v0) / k_a
+                br_ = ndi.map_coordinates(bridges_a.astype(np.float32), [ay_, ax_], order=1, mode='constant') > .5
+                del yy_, xx_, ax_, ay_
+                walk_d = mask_path(br_, 1.0, 0.6, 8)
+            else:
+                walk_d = mask_path(land & ~dm, 1.2, 0.7, 10)
+        a(city_ground(W, H, canopy, walk_d, rock_d, shallow_d, bld_d, wall_d, bld_parts, decks))
     else:
         a(f'<rect width="{W}" height="{H}" fill="{C["water"]}"/>')
     if city:

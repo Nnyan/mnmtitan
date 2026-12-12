@@ -174,8 +174,12 @@ clean, colourful and hand-drawn rather than a strict survey sheet.
 * **Look** (`city_ground()`, colours in `CITY_C`): parchment streets with a paper grain, the sea hatched with a
   ripple along the shore, buildings inked with a slight wobble and a light hatch, and **coloured by district**
   (`DISTRICT_COLS`; each building takes the colour of the nearest district label). No contours, no traced roads.
-* **Tree cities** (`TREE_CITY`, Faelindral): wooden decks with plank lines over a mottled forest canopy, casting a
-  shadow.
+* **Tree cities** (`TREE_CITY`, Faelindral): each platform is drawn as its own round deck over a mottled forest
+  canopy, stacked and shadowed, joined by its bridges. The atlas walk grid of Faelindral is **flat** (every cell at
+  height 0), so the platforms' levels come from the atlas map art instead (`tree_decks()`): decks are found as
+  circles on their dark rims (Hough transform), trunk rings as pale blobs, bridges as the art's woodwork outside
+  the decks, and where two decks overlap, the one whose rim is drawn across the other is above it. The art gives
+  that order only, not heights, so no tier numbers are shown. The owner noted most platforms are their own level.
 * **People and services** get a lettered icon by category (`CITY_ICON`: V vendor, ! quest, • notable, G class
   trainer, T tradeskill, F forge, B bank, Z inn, S stable, ~ fishing). Bank, inn, stable, trainer, forge and respawn
   are always named; the rest only where there is room (hover, search and `#poi=` reach them all). Zoomed out, the
