@@ -166,7 +166,11 @@ one build or update runs at a time (`.build.lock`).
 
 Every single-floor outdoor zone (9 so far) opens in the topographic style described below. Its classic hand-drawn
 map, with the PNG, PDF and print downloads, is one click away under **Classic map**. Cities, dungeons and
-multi-floor zones keep the classic page for now. The build draws these sheets itself (`topo.py --site`, into
+multi-floor zones keep the classic page for now.
+
+Cities on one floor (Night Harbor, Faelindral) open as a **city plan** instead: buildings, walls and streets traced
+from the walk data, buildings tinted by district, and a lettered icon for every vendor, quest giver, trainer, bank,
+inn and stable. Faelindral, a tree city, is drawn as wooden platforms over the forest canopy. The build draws these sheets itself (`topo.py --site`, into
 `out/topo/`).
 
 

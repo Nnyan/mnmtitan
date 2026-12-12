@@ -29,7 +29,9 @@ from fsutil import write_atomic
 from zones_meta import portal_kind, theme, DESERT
 
 FONTS = R.FONTS
-PX_PER_M = 0.8          # sheet pixels per game metre
+PX_PER_M = 0.8          # sheet pixels per game metre (set per sheet: cities are drawn larger, see CITY_PX_PER_M)
+TOPO_PX_PER_M = 0.8
+CITY_PX_PER_M = 3.0     # a city plan: streets a few metres wide must read, and every shop needs room for its name
 CI, INDEX = 5, 25       # contour interval and index contour interval, metres
 GRID_M = 250            # coordinate grid, metres
 MARGIN = 64             # frame around the map (grid labels)
@@ -40,11 +42,14 @@ C = dict(paper='#ffffff', land='#f0dcae', ink='#24201b', label='#2b2620', sub='#
          contour='#8a6a48', index='#7a5634', cliff='#8b5a30', rock='#ebe7e1', hatch='#c3b9ab',
          water='#8ec2e4', shallow='#bfe0f2', water_line='#4a86b8', grid='#3e63ad', gridtxt='#2c4c8c',
          camp='#c0392b', named='#7d3c98', npc='#2e5f9e', service='#2e7d4f', exit='#d06a00', out='#b03a2e',
-         travel='#24201b', halo='#fbfaf7', foul='#93cf9b', road='#0f766e', road_est='#e08a00')
+         travel='#24201b', halo='#fbfaf7', foul='#93cf9b', road='#0f766e', road_est='#e08a00',
+         building='#dcb995', bld_line='#7a5a3c', wall='#a48f78')
 # ground colours by height (low to high), per kind of land; a zone not listed uses 'temperate'
 BIOME = {'vale-of-zintar': 'desert', 'glass-flats': 'desert', 'shaded-dunes': 'desert'}
 TINTS = {'desert': [(0, (247, 237, 211)), (.35, (241, 221, 174)), (.68, (229, 196, 139)), (1, (205, 157, 100))],
-         'temperate': [(0, (230, 240, 211)), (.4, (209, 228, 180)), (.72, (226, 214, 166)), (1, (204, 176, 130))]}
+         'temperate': [(0, (230, 240, 211)), (.4, (209, 228, 180)), (.72, (226, 214, 166)), (1, (204, 176, 130))],
+         # a city's paving: pale stone, a little lighter on the higher terraces
+         'city': [(0, (226, 219, 204)), (.5, (236, 230, 217)), (1, (246, 242, 233))]}
 # unreachable ground (mesa tops, cliffs, closed-off rock): coloured like the zone's own stone, with its hatch
 ROCK_COL = {'desert': ('#d2a48e', '#ad7d67'), 'temperate': ('#c6c4b5', '#9c998a')}
 LS = 1.35              # label scale on the map: names, camps, NPCs and grid numbers
@@ -127,6 +132,105 @@ def classify(meta, col, h, swim):
     _, (ri3, ci3) = ndi.distance_transform_edt(~Dg, return_indices=True)
     Hf = ndi.gaussian_filter(Hg[ri3, ci3], 1.0)
     return cls, Hf, dry
+
+
+# a city's people and services, by kind: colour, glyph, key label. Those in CITY_ALWAYS are named even where crowded.
+CITY_ICON = {'Vendor': ('#1f7a4d', 'V', 'Vendor'), 'Quest NPC': ('#b7791f', '!', 'Quest giver'),
+             'Quest': ('#b7791f', '!', 'Quest giver'), 'Notable NPC': ('#2e5f9e', '•', 'Notable NPC'),
+             'Class trainer': ('#6b46c1', 'G', 'Class trainer (guild)'), 'Guild': ('#6b46c1', 'G', 'Class trainer (guild)'),
+             'Tradeskill': ('#8a5a2b', 'T', 'Tradeskill trainer or station'), 'Forge': ('#8a5a2b', 'F', 'Forge'),
+             'Bank': ('#0f766e', 'B', 'Bank'), 'Inn': ('#c2410c', 'Z', 'Inn (Z: rest)'), 'Stable': ('#7c5e10', 'S', 'Stable'),
+             'Fishing spot': ('#2b6cb0', '~', 'Fishing spot'), 'Respawn point': ('#4a5568', 'R', 'Respawn point'),
+             'Secret': ('#6b6b6b', '?', 'Secret')}
+# soft colours for a city's districts (buildings take the colour of the nearest district name)
+DISTRICT_COLS = ['#f2c7a5', '#bfdcae', '#f3dc9a', '#c5d3ee', '#e8c1d6', '#b9e0da', '#e9cfa7', '#d6c8ec', '#f0b9a8', '#cfe3a6']
+TREE_CITY = {'faelindral'}   # built on platforms in the trees: drawn as wooden decks over the forest canopy
+# a city is drawn by hand, like the classic maps: parchment streets, inked buildings, hatched water
+CITY_C = dict(paper='#f4ead0', ink='#3a3128', building='#e6c79c', hatch='#9a7f4c', water='#acd7ec', water_line='#4f88a6',
+              rock='#d9ccae', rock_hatch='#5d5446', canopy='#5e7d45', deck='#d9b07a', deck_line='#5a3d22')
+CITY_ALWAYS = {'Bank', 'Inn', 'Stable', 'Class trainer', 'Guild', 'Forge', 'Respawn point'}
+
+
+def city_plan(meta, col, h, swim):
+    """Buildings, walls and open ground (streets, squares, parks) of a city, at walk-grid resolution.
+
+    The walk grid covers streets and the floors inside buildings alike, but a wall shows as a sudden step in height
+    between neighbouring cells (the grid samples the top of the wall). So: cells next to a step of more than a metre
+    are walls; the rest falls into pieces separated by walls. The big pieces are open ground, the small ones the floors
+    of buildings, and ground nobody can walk on, closed in by the city, is a solid building."""
+    nx, nz, cell = meta['nx'], meta['nz'], meta['cell']
+    Hg, Sg, Dg, shallow = R.wet_grid(meta, col, h, swim)
+    P = np.pad(Hg, 1, constant_values=np.nan)
+    up = np.zeros((nz, nx), np.float32)                 # how far a cell stands above its lowest neighbour ...
+    jump = np.zeros((nz, nx), np.float32)               # ... and the biggest step to any neighbour (or the grid's edge)
+    for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+        d = Hg - P[1 + dy:nz + 1 + dy, 1 + dx:nx + 1 + dx]
+        up = np.fmax(up, np.nan_to_num(d, nan=0))
+        jump = np.fmax(jump, np.nan_to_num(np.abs(d), nan=99))
+    ground = Dg & ~Sg & ~shallow
+    # both sides of a step split the ground (that also closes most doors); only the top of it is drawn as the wall
+    split = ground & (jump > 1.0)
+    wall = ground & (up > 1.0)
+    lab, _ = ndi.label(ground & ~split)
+    area = np.bincount(lab.ravel()) * cell * cell
+    area[0] = 0
+    a_ = area[lab]
+    open_ = (lab > 0) & (a_ > 5600)
+    floor = (lab > 0) & ~open_ & (a_ >= 25)
+    sl, _ = ndi.label(~Dg)                              # solid blocks: unwalkable, closed in, not too big
+    edge = np.unique(np.concatenate([sl[0], sl[-1], sl[:, 0], sl[:, -1]]))
+    sa = np.bincount(sl.ravel()) * cell * cell
+    solid = (sl > 0) & ~np.isin(sl, edge) & (sa[sl] < 20000)
+    bld = floor | solid
+    bld |= split & ndi.binary_dilation(bld)             # a building's own walls are part of it
+    bld = ndi.binary_closing(bld, iterations=1) | bld
+    return bld, wall & ~bld, open_
+
+
+def city_ground(W, H, tree, land_d, rock_d, shallow_d, bld_d, wall_d, bld_parts=()):
+    """A city's ground, drawn by hand like the classic maps: parchment streets with a paper grain, buildings inked
+    and lightly hatched with a slight wobble to their lines, the sea hatched with a ripple along the shore. A tree
+    city (TREE_CITY) is wooden decks, casting a shadow on the forest canopy far below."""
+    K = CITY_C
+    o = ['<defs>'
+         '<filter id="cgrain" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="3" seed="2"/>'
+         '<feColorMatrix values="0 0 0 0 .35  0 0 0 0 .28  0 0 0 0 .15  0 0 0 -.9 .62"/><feComposite in2="SourceGraphic" operator="in"/></filter>'
+         '<filter id="cwob"><feTurbulence type="fractalNoise" baseFrequency=".035" numOctaves="2" seed="7"/>'
+         '<feDisplacementMap in="SourceGraphic" scale="3.5" xChannelSelector="R" yChannelSelector="G"/></filter>'
+         '<filter id="cshadow" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="7"/><feOffset dx="9" dy="11"/></filter>'
+         '<filter id="ccanopy" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".022" numOctaves="4" seed="11"/>'
+         '<feColorMatrix values="0 0 0 0 .16  0 0 0 0 .3  0 0 0 0 .1  0 0 0 -2.2 1.35"/><feComposite in2="SourceGraphic" operator="in"/></filter>']
+    for name, col, ang, sp, sw, op in (('chw', K['water_line'], 0, 11, 1.2, .45), ('chb', K['hatch'], -40, 8, 1, .3),
+                                       ('chr', K['rock_hatch'], 45, 7, 1.3, .45), ('chd', K['deck_line'], 90, 9, 1, .35)):
+        o.append(f'<pattern id="{name}" width="{sp}" height="{sp}" patternUnits="userSpaceOnUse" patternTransform="rotate({ang})">'
+                 f'<line x1="0" y1="{sp / 2}" x2="{sp}" y2="{sp / 2}" stroke="{col}" stroke-width="{sw}" opacity="{op}"/></pattern>')
+    o.append('</defs>')
+    full = f'width="{W}" height="{H}"'
+    if tree:
+        o.append(f'<rect {full} fill="{K["canopy"]}"/><rect {full} fill="{K["canopy"]}" filter="url(#ccanopy)"/>')
+        if land_d:
+            o.append(f'<path d="{land_d}" fill="#1d2a14" fill-opacity=".55" fill-rule="evenodd" filter="url(#cshadow)"/>'
+                     f'<g filter="url(#cwob)"><path d="{land_d}" fill="{K["deck"]}" fill-rule="evenodd"/>'
+                     f'<path d="{land_d}" fill="url(#chd)" fill-rule="evenodd"/>'
+                     f'<path d="{land_d}" fill="none" stroke="{K["deck_line"]}" stroke-width="2.2" stroke-linejoin="round"/></g>')
+        o.append(f'<rect {full} fill="{K["paper"]}" filter="url(#cgrain)" opacity=".25"/>')
+        return ''.join(o)
+    o.append(f'<rect {full} fill="{K["water"]}"/><rect {full} fill="url(#chw)"/>')
+    if land_d:                                   # a soft ripple along the shore, then the land
+        o.append(f'<path d="{land_d}" fill="none" stroke="{K["water_line"]}" stroke-width="9" stroke-opacity=".18" stroke-linejoin="round"/>'
+                 f'<path d="{land_d}" fill="{K["paper"]}" fill-rule="evenodd"/>')
+    if rock_d:
+        o.append(f'<path d="{rock_d}" fill="{K["rock"]}" fill-rule="evenodd"/><path d="{rock_d}" fill="url(#chr)" fill-rule="evenodd"/>')
+    o.append(f'<rect {full} fill="{K["paper"]}" filter="url(#cgrain)" opacity=".4"/>')
+    if land_d:
+        o.append(f'<path d="{land_d}" fill="none" stroke="{K["ink"]}" stroke-width="1.6" stroke-linejoin="round" filter="url(#cwob)"/>')
+    if bld_d:
+        o.append(lay('buildings', f'<g filter="url(#cwob)"><path d="{wall_d}" fill="{K["ink"]}" fill-opacity=".38" fill-rule="evenodd"/>'
+                                  + (''.join(f'<path d="{d_}" fill="{c_}" fill-rule="evenodd"/>' for c_, d_ in bld_parts) if bld_parts else
+                                     f'<path d="{bld_d}" fill="{K["building"]}" fill-rule="evenodd"/>')
+                                  + f'<path d="{bld_d}" fill="url(#chb)" fill-rule="evenodd"/>'
+                                  f'<path d="{bld_d}" fill="none" stroke="{K["ink"]}" stroke-width="1.5" stroke-linejoin="round"/></g>'))
+    return ''.join(o)
 
 
 # ---------------------------------------------------------------- vector helpers
@@ -423,12 +527,14 @@ def topo_extras(zone_id):
     return json.loads(f.read_text(encoding='utf-8'))
 
 
-def render_topo(site, m, out_dir):
+def render_topo(site, m, out_dir, city=False):
+    global PX_PER_M
+    PX_PER_M = CITY_PX_PER_M if city else TOPO_PX_PER_M
     C['rock'], C['hatch'] = ROCK_COL[BIOME.get(m['id'], 'temperate')]
     z = R.Zone(site, m)
     g = z.g
-    if g is None or len(z.levels) != 1 or g['meta'].get('format') != 'raster':
-        return None                                   # trial: single-level outdoor zones only
+    if g is None or len(z.levels) != 1 or (g['meta'].get('format') != 'raster' and not city):
+        return None                                   # single-level zones only (a city may use the vector walk grid)
     meta = g['meta']
     pl = Plan(meta['project'])
     nx, cell, x0g, z0g = meta['nx'], meta['cell'], meta['x0'], meta['z0']
@@ -474,6 +580,11 @@ def render_topo(site, m, out_dir):
     del uu, vv, wx, wz
     cls = ndi.map_coordinates(cls_g, [gr, gc], order=0, mode='nearest')
     hs = ndi.map_coordinates(Hf, [gr, gc], order=1, mode='nearest').astype(np.float32)
+    if city:                                  # buildings and walls, sampled smoothly so their outlines are clean lines
+        bld_g, wall_g, open_g = city_plan(meta, col, h, swim)
+        bmask = ndi.map_coordinates(bld_g.astype(np.float32), [gr, gc], order=1, mode='nearest') > .5
+        wmask = ndi.map_coordinates(wall_g.astype(np.float32), [gr, gc], order=1, mode='nearest') > .5
+        cls[bmask & (cls == ROCK)] = LAND
     del gr, gc
     ex = topo_extras(m['id'])
     for cf in ex.get('cliffs', []):          # hand-drawn cliffs (see extras/), where other sources disagree with the walk data
@@ -517,8 +628,8 @@ def render_topo(site, m, out_dir):
     ht = ndi.gaussian_filter(hs, 2.0)
     lo, hi = (float(v) for v in np.percentile(ht[land], [2, 98])) if land.any() else (0.0, 1.0)
     t = np.clip((ht - lo) / max(hi - lo, 1), 0, 1)
-    stops = TINTS[BIOME.get(m['id'], 'temperate')]
-    if m['id'] not in DESERT:                 # the zone's theme colour, blended into its low ground (deserts stay sand)
+    stops = TINTS['city' if city else BIOME.get(m['id'], 'temperate')]
+    if m['id'] not in DESERT and not city:               # the zone's theme colour, blended into its low ground (deserts stay sand)
         th = [int(theme(m['id'])[i:i + 2], 16) for i in (1, 3, 5)]
         stops = [(t_, tuple(c * (1 - w_) + tc * w_ for c, tc in zip(col_, th))) for (t_, col_), w_ in zip(stops, (.7, .55, .25, 0))]
     rgb = np.zeros((H, W, 3), np.float32)
@@ -531,7 +642,8 @@ def render_topo(site, m, out_dir):
     aspect = np.arctan2(-gx, gy)
     az, alt = math.radians(315), math.radians(50)
     shade = np.sin(alt) * np.cos(slope) + np.cos(alt) * np.sin(slope) * np.cos(az - aspect)
-    rgb *= np.clip(0.9 + 0.16 * (shade - np.sin(alt)), 0.84, 1.04)[..., None]
+    if not city:                              # (a city's steps and walls would smear into dark bands)
+        rgb *= np.clip(0.9 + 0.16 * (shade - np.sin(alt)), 0.84, 1.04)[..., None]
     alpha = ndi.binary_erosion(land, iterations=1).astype(np.uint8) * 255
     if rock.any():                           # unreachable ground: drawn as rugged rock rising from the edge
         rgb_r, a_r = rock_relief(rock, ht, land, BIOME.get(m['id'], 'temperate'), seed=sum(map(ord, m['id'])))
@@ -548,7 +660,7 @@ def render_topo(site, m, out_dir):
     cmask = ndi.binary_erosion(land, iterations=2)
     lo, hi = float(np.nanmin(hc[land])), float(np.nanmax(hc[land]))
     minor, major, index_lines = [], [], []
-    for lv in np.arange(math.ceil(lo / CI) * CI, hi, CI):
+    for lv in ([] if city else np.arange(math.ceil(lo / CI) * CI, hi, CI)):   # a city plan has no contours
         for c in measure.find_contours(hc, lv, mask=cmask):
             if len(c) < 8:
                 continue
@@ -565,6 +677,26 @@ def render_topo(site, m, out_dir):
     land_d = mask_path(ground_m)
     rock_d = mask_path(rock, 1.4, 0.8, 14)
     shallow_d = mask_path(shallow, 1.2, 0.7, 14)
+    canopy = city and m['id'] in TREE_CITY
+    bld_d = mask_path(bmask, 1.8, 0.9, 8) if city and not canopy else ''
+    bld_parts = []                            # a city's buildings, coloured by the district they stand in
+    if bld_d:
+        dists = [S(u_, v_) for k_, it, u_, v_ in items if k_ == 'lb' and it.get('kind') == 'district']
+        if dists:
+            seed = np.zeros((H, W), bool)
+            for k_, (X_, Y_) in enumerate(dists):
+                seed[int(min(max(Y_, 0), H - 1)), int(min(max(X_, 0), W - 1))] = True
+            sl_ = np.zeros((H, W), np.int32)
+            for k_, (X_, Y_) in enumerate(dists):
+                sl_[int(min(max(Y_, 0), H - 1)), int(min(max(X_, 0), W - 1))] = k_ + 1
+            _, (ri_, ci_) = ndi.distance_transform_edt(~seed, return_indices=True)
+            near_ = sl_[ri_, ci_]
+            del ri_, ci_
+            for k_ in range(1, len(dists) + 1):
+                d_ = mask_path(bmask & (near_ == k_), 1.8, 0.9, 8)
+                if d_:
+                    bld_parts.append((DISTRICT_COLS[(k_ - 1) % len(DISTRICT_COLS)], d_))
+    wall_d = mask_path(wmask, 1.0, 0.6, 6) if city else ''
 
     # ---- symbols and labels
     boxes = Boxes(W, H)
@@ -639,7 +771,7 @@ def render_topo(site, m, out_dir):
     road_d, est_d = '', ''
     walk_r = ndi.binary_dilation(land | shallow, iterations=6)
     biome = BIOME.get(m['id'], 'temperate')
-    rls = RD.roads_cached(site, m['id'], out_dir.parent / 'cache', biome) if biome in RD.GROUND else []
+    rls = RD.roads_cached(site, m['id'], out_dir.parent / 'cache', biome) if biome in RD.GROUND and not city else []
     segs = []
     for ln in rls:
         q = [S(*to_plan(x_, y_)) for x_, y_ in ln]
@@ -897,6 +1029,14 @@ def render_topo(site, m, out_dir):
         if grp in ('camp', 'named'):
             continue
         cat = it.get('category') or ''
+        if city and cat in CITY_ICON:          # a city has hundreds of people: an icon says what each one is
+            colr, glyph, _ = CITY_ICON[cat]
+            sym.append(lay('npcs', sym_disc(X, Y, colr, 7.5, glyph, 9)))
+            nm = it['name']
+            boxes.add((X - 8, Y - 8, X + 8, Y + 8))
+            poi(X, Y, nm, cat + (f" · {it['note'].splitlines()[0][:80]}" if it.get('note') else ''), 'npc')
+            beside.append(([(nm, 12, 'SemiBold', colr)], X, Y, 8.5, cat in CITY_ALWAYS))
+            continue
         if grp == 'npc':
             sym.append(lay('npcs', sym_square(X, Y, C['npc']))); lines = [(it['name'], 14, 'SemiBold', C['npc']), (cat.lower(), 12, 'Regular', C['sub'])]
         elif grp == 'service':
@@ -912,7 +1052,7 @@ def render_topo(site, m, out_dir):
             sym.append(lay('npcs', sym_square(X, Y, '#6b6b6b', 6))); lines = [(it['name'], 13, 'SemiBold', '#555')]
         boxes.add((X - 8, Y - 8, X + 8, Y + 8))
         poi(X, Y, lines[0][0], cat or 'Point of interest', 'npc')
-        beside.append((lines, X, Y, 8))
+        beside.append((lines, X, Y, 8, True))
 
     # place names: dark, larger, centred on the place; tried at a smaller size and nearby before squeezing in
     for p in sorted(places, key=lambda p: -p.get('priority', 0)):
@@ -944,8 +1084,10 @@ def render_topo(site, m, out_dir):
         boxes.add(b)
         txt.append('<g class="L-places">' + f'<text class="halo" x="{X:.0f}" y="{Y + dy:.0f}" {tattr(size, w)} text-anchor="middle" '
                    f'fill="{C["label"]}" letter-spacing=".3">{escape(nm)}</text></g>')
-    for lines, X, Y, r in beside:
-        txt.append(lay('npcs', place_block(boxes, lines, X, Y, r)))
+    for lines, X, Y, r, force in sorted(beside, key=lambda b_: not b_[4]):   # in a city, only where there is room
+        b_ = place_block(boxes, lines, X, Y, r, force=force)
+        if b_:
+            txt.append(lay('npcs', b_))
     late = []
     for lines, X, Y, r in named_lab:       # named mobs: right beside the spawn spot if there is room
         b = place_block(boxes, lines, X, Y, r, force=False)
@@ -1055,7 +1197,8 @@ def render_topo(site, m, out_dir):
     ob = Boxes(W, H)
     pad_ = 7 / k0
     for X, Y, nm_, sub_, kd_, *_ in pois:
-        if sub_ != 'Area':                       # an area's name goes on the area itself
+        if sub_ != 'Area' and not (city and kd_ == 'npc'):   # an area's name goes on the area itself (and a city's
+                                                             # districts over its shops: those are only dots this far out)
             ob.add((X - pad_, Y - pad_, X + pad_, Y + pad_))
     gsz = OV * .7
     ga2 = f'{tattr(round(gsz), "SemiBold")} fill="{C["gridtxt"]}" paint-order="stroke" stroke="#fff" stroke-opacity=".35" stroke-width="{gsz * .06:.1f}"'
@@ -1104,6 +1247,12 @@ def render_topo(site, m, out_dir):
                  ('port', R.PORTAL['wizard'][0], 'Portal or Exodus spot'), ('landmark', C['ink'], 'Landmark (tower, cave, ruin...)'),
                  ('water', C['water'], 'Water (swimmable)'), ('shallow', C['shallow'], 'Shallow water (wade)'), ('foul', C['foul'], 'Foul water (putrid, swamp)'),
                  ('rock', '', 'Cliffs and ground nobody can reach'), ('cont', '', f'Contours every {CI} m, labelled every {INDEX} m')]
+    key_base = list(key_items)               # the viewer's key reads these by position
+    if city:
+        key_items = [k_ for k_ in key_items if k_[0] not in ('road', 'road_est', 'rock', 'cont', 'foul', 'shallow', 'sq')]
+        key_items += [('icon', c_ + '|' + g_, l_) for c_, g_, l_ in dict((v_[2], v_) for v_ in CITY_ICON.values()).values()]
+        key_items += ([('deck', '', 'Platform or walkway in the trees'), ('canopy', '', 'Forest canopy, far below')] if canopy else
+                      [('bld', '', 'Building'), ('wall', '', 'Wall, steps or terrace edge'), ('street', '', 'Street, square or open ground')])
     key_items += [('band', col_, f'Level {lo}–{hi}' if hi < 999 else f'Level {lo}+') for lo, hi, col_ in BANDS]
     KEY_COLS = 3
     colw = (W + 2 * MARGIN - 80) / KEY_COLS
@@ -1134,7 +1283,15 @@ def render_topo(site, m, out_dir):
     full_w, full_h = W + 2 * MARGIN, key_top + key_h
 
     def key_sym(kind, colr, x, y):
-        return {'redname': f'<text x="{x}" y="{y + 5}" {tattr(14, "Bold")} text-anchor="middle" fill="{colr}">Name</text>',
+        if kind == 'icon':
+            c_, g_ = colr.split('|')
+            return sym_disc(x, y, c_, 8, g_, 10)
+        return {'bld': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" rx="1" fill="{CITY_C["building"]}" stroke="{CITY_C["ink"]}" stroke-width="1.4"/>',
+                'wall': f'<rect x="{x - 14}" y="{y - 2}" width="28" height="4" fill="{CITY_C["ink"]}" fill-opacity=".55"/>',
+                'street': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{CITY_C["paper"]}" stroke="{CITY_C["ink"]}"/>',
+                'deck': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{CITY_C["deck"]}" stroke="{CITY_C["deck_line"]}" stroke-width="1.6"/>',
+                'canopy': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" fill="{CITY_C["canopy"]}"/>',
+                'redname': f'<text x="{x}" y="{y + 5}" {tattr(14, "Bold")} text-anchor="middle" fill="{colr}">Name</text>',
                 'band': f'<rect x="{x - 14}" y="{y - 8}" width="28" height="16" rx="3" fill="{colr}"/>',
                 'tri': sym_triangle(x, y, colr, 9), 'landmark': sym_landmark(x, y, 6), 'dia': sym_diamond(x, y, colr, 8), 'dot': sym_diamond(x, y, colr, 5),
                 'sq': sym_square(x, y, colr, 7), 'exit': sym_disc(x, y, colr, 10, '→', 12),
@@ -1170,7 +1327,19 @@ def render_topo(site, m, out_dir):
     groups_ = {'Mobs': ['tri', 'dia', 'dia_out', 'area', 'path'], 'People and travel': ['sq', 'sq_svc', 'exit', 'port', 'landmark', 'road', 'road_est'],
                'Terrain': ['water', 'shallow', 'foul', 'rock', 'cont']}
     kinds_ = ['tri', 'dia', 'dia_out', 'sq', 'sq_svc', 'exit', 'road', 'road_est', 'area', 'path', 'port', 'landmark', 'water', 'shallow', 'foul', 'rock', 'cont']
-    by_kind = {k_: it_ for k_, it_ in zip(kinds_, key_items)}
+    by_kind = {k_: it_ for k_, it_ in zip(kinds_, key_base)}
+    if city:
+        groups_ = {'People and services': [], 'Mobs': ['tri', 'dia', 'dia_out', 'area', 'path'],
+                   'Travel': ['exit', 'port', 'landmark'], 'The city': ['bld', 'wall', 'street', 'water']}
+        for cat_, (colr_, gl_, lab_) in CITY_ICON.items():
+            if any(it_.get('category') == cat_ for it_ in z.markers) and ('ic:' + lab_) not in by_kind:
+                by_kind['ic:' + lab_] = ('icon', colr_ + '|' + gl_, lab_)
+                groups_['People and services'].append('ic:' + lab_)
+        by_kind.update({'bld': ('bld', '', 'Building'), 'wall': ('wall', '', 'Wall, steps or terrace edge'),
+                        'street': ('street', '', 'Street, square or open ground'),
+                        'deck': ('deck', '', 'Platform or walkway in the trees'), 'canopy': ('canopy', '', 'Forest canopy, far below')})
+        if canopy:
+            groups_['The city'] = ['deck', 'canopy']
     att_ = m.get('attribution') or {}
     credit_ = R.footer_credit().replace('traced from', 'from')
     if att_.get('text'):
@@ -1181,8 +1350,12 @@ def render_topo(site, m, out_dir):
               'key': [{'group': g_, 'items': [{'svg': key_sym(by_kind[k][0], by_kind[k][1], 0, 0), 'label': by_kind[k][2]}
                                              for k in ks if k in by_kind]} for g_, ks in groups_.items()],
               'mobs': leg_mobs, 'loose': leg_loose, 'bands': leg_bands, 'pois': pois, 'far_label': round(OV, 1), 'offset': [MARGIN, TOP + MARGIN], 'px_per_m': PX_PER_M,
-              'notes': f'Contours every {CI} m, labelled every {INDEX} m. Elevations in metres (world y); sea level about +5 m. '
-                       f'Grid every {GRID_M} m in world x (north) and z.',
+              'notes': ('Platforms and walkways from the MnM Atlas walk data, over the forest canopy. Names show where there is '
+                        'room; hover or search for the rest. ' if canopy else
+                        'Street plan from the MnM Atlas walk data: walls show where the ground steps up sharply, buildings are the '
+                        'rooms they close in. Shop names show where there is room; hover or search for the rest. ' if city else
+                        f'Contours every {CI} m, labelled every {INDEX} m. Elevations in metres (world y); sea level about +5 m. ')
+                       + f'Grid every {GRID_M} m in world x (north) and z.',
               'credit': credit_ + f' Unofficial fan map, in the spirit of the classic EQ Atlas · data of {R.DRAWN or datetime.date.today().isoformat()}'}
     import json as _json
     a(f'<metadata id="topo-legend">{escape(_json.dumps(legend, ensure_ascii=False), quote=False)}</metadata>')
@@ -1196,7 +1369,7 @@ def render_topo(site, m, out_dir):
     a('<g id="sheet-title">')
     title = m['title'].upper()
     a(f'<text x="{full_w - MARGIN}" y="66" {tattr(46, "Bold")} text-anchor="end" fill="{C["ink"]}" letter-spacing="1">{escape(title)}</text>')
-    sub = f'Monsters & Memories · Topographic zone sheet · {GRID_M} m grid'
+    sub = f'Monsters & Memories · {"City street plan" if city else "Topographic zone sheet"} · {GRID_M} m grid'
     a(f'<text x="{full_w - MARGIN}" y="92" {tattr(14, "SemiBold")} text-anchor="end" fill="{C["sub"]}" letter-spacing="1">{escape(sub.upper())}</text>')
     bits = []
     if zm.get('mob_min') is not None:
@@ -1209,26 +1382,31 @@ def render_topo(site, m, out_dir):
     if bits:
         a(f'<text x="{full_w - MARGIN}" y="116" {tattr(15, "SemiBold")} text-anchor="end" fill="{C["out"]}">{escape("   ·   ".join(bits))}</text>')
     a(f'<text x="{MARGIN}" y="40" {tattr(12, "SemiBold")} fill="{C["sub"]}" letter-spacing="1">MNM TITAN · UNOFFICIAL FAN MAP</text>')
-    a(f'<text x="{MARGIN}" y="58" {tattr(12, "Regular")} fill="{C["sub"]}">True top-down view · heights from the MnM Atlas walk data</text>')
+    a(f'<text x="{MARGIN}" y="58" {tattr(12, "Regular")} fill="{C["sub"]}">True top-down view · {"streets, buildings and walls" if city else "heights"} from the MnM Atlas walk data</text>')
     a('</g>')
 
     a(f'<g transform="translate({MARGIN},{TOP + MARGIN})">')
     a(f'<g clip-path="url(#mapclip)">')
-    a(f'<rect width="{W}" height="{H}" fill="{C["water"]}"/>')
-    if foul_d:
+    if city:
+        a(city_ground(W, H, canopy, mask_path(land, 1.2, 0.7, 10) if canopy else land_d, rock_d, shallow_d, bld_d, wall_d, bld_parts))
+    else:
+        a(f'<rect width="{W}" height="{H}" fill="{C["water"]}"/>')
+    if city:
+        pass
+    elif foul_d:
         a(f'<path d="{foul_d}" fill="{C["foul"]}" fill-rule="evenodd"/>')
-    if shallow_d:                          # soft-edged, so there is no hard line out in the water
+    if shallow_d and not city:             # soft-edged, so there is no hard line out in the water
         a(f'<path d="{shallow_d}" fill="{C["shallow"]}" fill-rule="evenodd" filter="url(#soft)"/>')
-    if land_d:
+    if land_d and not city:
         a(f'<path d="{land_d}" fill="{C["land"]}" fill-rule="evenodd"/>')
-    a(f'<image href="{tint_href}" width="{W}" height="{H}" preserveAspectRatio="none"/>')
-    if rock_d:
-        pass                                 # unreachable ground is painted in the relief image
-    a(lay('contours', f'<path d="{"".join(minor)}" fill="none" stroke="{C["contour"]}" stroke-width=".5" stroke-opacity=".3" stroke-linejoin="round"/>'
-                      f'<path d="{"".join(major)}" fill="none" stroke="{C["index"]}" stroke-width=".9" stroke-opacity=".55" stroke-linejoin="round"/>'))
-    if rock_d:
+    if not city:
+        a(f'<image href="{tint_href}" width="{W}" height="{H}" preserveAspectRatio="none"/>')
+    if minor or major:
+        a(lay('contours', f'<path d="{"".join(minor)}" fill="none" stroke="{C["contour"]}" stroke-width=".5" stroke-opacity=".3" stroke-linejoin="round"/>'
+                          f'<path d="{"".join(major)}" fill="none" stroke="{C["index"]}" stroke-width=".9" stroke-opacity=".55" stroke-linejoin="round"/>'))
+    if rock_d and not city:
         a(f'<path d="{rock_d}" fill="none" stroke="{C["cliff"]}" stroke-width="1.4" stroke-opacity=".55" stroke-linejoin="round"/>')
-    if land_d:                             # the coastline, and lake shores
+    if land_d and not city:                # the coastline, and lake shores
         a(f'<path d="{land_d}" fill="none" stroke="{C["water_line"]}" stroke-width="1.2" stroke-linejoin="round"/>')
     a(lay('grid', f'<path d="{"".join(grid_lines)}" stroke="{C["grid"]}" stroke-width=".7" fill="none" opacity=".28"/>'))
     a(lay('contours', ''.join(clab)))
@@ -1264,7 +1442,8 @@ def render_topo(site, m, out_dir):
         a(f'<text x="{sx + k * sb_w / 5:.1f}" y="{ky + 48}" {tattr(15, "Regular")} text-anchor="middle" fill="{C["ink"]}">{k * sb_m // 5}</text>')
     a(f'<text x="{sx + sb_w:.1f}" y="{ky + 48}" {tattr(15, "Regular")} text-anchor="middle" fill="{C["ink"]}">{sb_m} m</text>')
     a(f'<text x="{full_w / 2:.0f}" y="{ky + 74}" {tattr(17, "Regular")} text-anchor="middle" fill="{C["sub"]}">'
-      f'Contour interval {CI} m · index contours every {INDEX} m · elevations in metres (world y) · sea level about +5 m</text>')
+      + ('Walls show where the ground steps up sharply; buildings are the rooms they close in · shop names where there is room</text>' if city else
+         f'Contour interval {CI} m · index contours every {INDEX} m · elevations in metres (world y) · sea level about +5 m</text>'))
     a(f'<text x="{MARGIN}" y="{ky + 110}" {tattr(22, "Bold")} fill="{C["ink"]}">MAP KEY</text>')
     for k, (kind, colr, label) in enumerate(key_items):
         cx_ = MARGIN + 20 + (k % KEY_COLS) * colw
@@ -1312,26 +1491,25 @@ def render_topo(site, m, out_dir):
 def main():
     args = [a_ for a_ in sys.argv[1:] if not a_.startswith('--')]
     site, out = Path(args[0]), Path(args[1])
+    import json
+    zt = {z_['id']: z_.get('type') for z_ in json.loads((out / 'zones.json').read_text(encoding='utf-8'))['zones']} \
+        if (out / 'zones.json').exists() else {}
     if '--site' in sys.argv:                     # the build: every zone this style can draw, into out/topo for site.py
         R.setup(out)
         want = set(args[2:])
         (out / 'topo').mkdir(parents=True, exist_ok=True)
-        import json
-        zt = {z_['id']: z_.get('type') for z_ in json.loads((out / 'zones.json').read_text(encoding='utf-8'))['zones']} \
-            if (out / 'zones.json').exists() else {}
         for m in R.rjson(site / 'data' / 'maps.json')['maps']:
             if want and m['id'] not in want:
                 continue
-            if zt.get(m['id']) == 'city':            # a city is all buildings and people: its classic map reads better
-                (out / 'topo' / f"{m['id']}.topo.svg").unlink(missing_ok=True)
-                continue
-            try:
-                r = render_topo(site, m, out / 'topo')
+            try:                                 # a city is drawn as a street plan (buildings, walls, shops)
+                r = render_topo(site, m, out / 'topo', city=zt.get(m['id']) == 'city')
             except Exception as e:               # one zone's trouble must not stop the build; it keeps the classic map
                 print(f"{m['id']}: topographic sheet failed ({e.__class__.__name__}: {e})")
                 continue
             if r:
                 print(f"{m['id']}: topographic sheet {r[1]}x{r[2]} px")
+            else:                                # nothing this style can draw (several floors): the classic map only
+                (out / 'topo' / f"{m['id']}.topo.svg").unlink(missing_ok=True)
         return
     want = set(args[2:]) or {'vale-of-zintar'}
     R.setup(out)
@@ -1342,7 +1520,7 @@ def main():
     zones = {z['id']: z for z in (json.loads(zl.read_text(encoding='utf-8')) if zl.exists() else [])}
     for m in R.rjson(site / 'data' / 'maps.json')['maps']:
         if m['id'] in want:
-            r = render_topo(site, m, out / 'trial')
+            r = render_topo(site, m, out / 'trial', city=zt.get(m['id']) == 'city')
             print(f"{m['id']}: " + (f'{r[0].name} map {r[1]}x{r[2]} px, {r[3]} contour lines' if r else 'skipped (trial covers single-level outdoor zones)'))
             if r:
                 shutil.copyfile(r[0], pv / f"{m['id']}.svg")
