@@ -396,7 +396,8 @@ def zone_bar(title, z, zid, style=None, tabs=''):
         meta.append(f"mobs {z['mob_min']}–{z['mob_max']}")
     seg = ''
     if style:
-        seg = (f'<span class="seg noprint"><a href="{zid}.html"{" class=on" if style == "topo" else ""}>Topographic</a>'
+        new = 'City plan' if z.get('type') == 'city' else 'Topographic'        # a city's new map is a plan of it
+        seg = (f'<span class="seg noprint"><a href="{zid}.html"{" class=on" if style == "topo" else ""}>{new}</a>'
                f'<a href="{zid}-classic.html"{" class=on" if style == "classic" else ""}>Classic</a></span>')
     return (f'<div class="bar"><h1>{escape(title)}</h1><span class="meta">{" · ".join(meta)} {pills(z)}</span>'
             + (f'<span class="tabs">{tabs}</span>' if tabs else '') + seg + '</div>')
@@ -471,7 +472,7 @@ def topo_page(out, zid, zones, by_zone, sheets):
     z = zones.get(zid, {})
     title = z.get('title', zid)
     stem = Path(sheets[0]['file']).stem
-    dl = f'<a href="topo/{zid}.topo.svg">SVG (topographic sheet)</a>' + ''.join(
+    dl = f'<a href="topo/{zid}.topo.svg">SVG ({"city plan" if z.get("type") == "city" else "topographic sheet"})</a>' + ''.join(
         f'<a href="print/{stem}.{k}.pdf">PDF, classic ({lab})</a>' for k, lab in pdf_links(stem))
     cards = ''.join(f'<button class="btn noprint" data-card="{c}" aria-expanded="false" aria-controls="{c}">{lab}</button>'
                     for c, lab in (('lay', 'Layers'), ('leg', 'Legend'), ('mob', 'Mobs')))

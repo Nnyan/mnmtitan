@@ -156,10 +156,36 @@ switchable layers.
 **Status.** It is **the live zone page** for every zone it can draw: the single-floor outdoor zones whose walk grid
 is a raster, except cities. That is 9 zones as of 2026-12-10: Evershade Weald, Glass Flats, Great Cavern Sea,
 Keeper's Bight, Scarwood, Shaded Dunes, Shallow Shoals, Sungreet Strand and Vale of Zintar.
-* Cities (zone type `city` in `out/zones.json`, e.g. Faelindral) are skipped: they are all buildings and NPCs, and
-  the classic map reads better there.
 * It was tuned on Vale of Zintar (desert).
-* Cities, dungeons and multi-floor zones keep the classic hand-drawn page.
+* **Cities** (zone type `city` in `out/zones.json`) with one floor get a **city plan** instead (`render_topo(...,
+  city=True)`, since 2026-12-12): Night Harbor (vector walk grid) and Faelindral. See "City plans" below.
+* Dungeons, multi-floor zones and multi-floor cities (Underdocks, Ail Vorith) keep the classic hand-drawn page.
+
+### City plans
+
+The owner wants cities to look like cities, with streets to find your way along, in the spirit of the EQ Atlas:
+clean, colourful and hand-drawn rather than a strict survey sheet.
+* **Drawn at `CITY_PX_PER_M` (3 px per metre)** instead of 0.8, so streets read and shops have room for names.
+* **Buildings from the walk grid** (`city_plan()`): the grid covers streets and floors inside buildings alike, but a
+  wall is a sudden step in height (> 1 m) between neighbouring cells. Both sides of a step split the ground into
+  pieces; pieces over 5600 m² are open ground (streets, squares, parks), smaller ones are building floors;
+  unwalkable ground closed in by the city (under 20000 m²) is a solid building. Only the top of each step is drawn
+  as a wall. Piers come out as buildings; some buildings open to the street show as outlines only.
+* **Look** (`city_ground()`, colours in `CITY_C`): parchment streets with a paper grain, the sea hatched with a
+  ripple along the shore, buildings inked with a slight wobble and a light hatch, and **coloured by district**
+  (`DISTRICT_COLS`; each building takes the colour of the nearest district label). No contours, no traced roads.
+* **Tree cities** (`TREE_CITY`, Faelindral): each platform is drawn as its own round deck over a mottled forest
+  canopy, stacked and shadowed, joined by its bridges. The atlas walk grid of Faelindral is **flat** (every cell at
+  height 0), so the platforms' levels come from the atlas map art instead (`tree_decks()`): decks are found as
+  circles on their dark rims (Hough transform), trunk rings as pale blobs, bridges as the art's woodwork outside
+  the decks, and where two decks overlap, the one whose rim is drawn across the other is above it. The art gives
+  that order only, not heights, so no tier numbers are shown. The owner noted most platforms are their own level.
+* **People and services** get a lettered icon by category (`CITY_ICON`: V vendor, ! quest, • notable, G class
+  trainer, T tradeskill, F forge, B bank, Z inn, S stable, ~ fishing). Bank, inn, stable, trainer, forge and respawn
+  are always named; the rest only where there is room (hover, search and `#poi=` reach them all). Zoomed out, the
+  district names win over shop dots.
+* The page's switch reads **City plan / Classic**; the Layers card lists only the layers a sheet has (Buildings and
+  walls for a city, no Contours).
 
 How it fits into the build and site:
 * `build.py` runs `topo.py SRC OUT --site [zones]` right after `render.py`, which writes `out/topo/<zone>.topo.svg`.
@@ -390,6 +416,11 @@ This feedback came from several rounds on the Vale of Zintar topo sheet. Keep to
 * **Zooming out of a zone map does not jump to the world map** (too easy to trigger by accident); a World map button
   appears instead, and the world map highlights the zone you came from.
 * Clicking an adjoining zone's name on a map opens that zone's map.
+* **The point of the project:** a homage to the hand-drawn EQ Atlas maps, done as a modern take: clean, colourful,
+  and a great way to navigate and find points of interest. Don't lose that in the survey-sheet detail.
+* **Cities should look like cities** (buildings, streets, shops) and let you navigate the streets. They need not be
+  strict topo maps: lean on the hand-drawn theme. Faelindral is a wood-elf city on platforms in the trees, not a
+  street town like Night Harbor.
 * The owner once asked for "paths", and an attempt that drew walking routes from the wizard portal to every zone
   line was **wrong**. They meant terrain (the valley) and real roads. Ask, or show a draft, when a request is open
   to more than one reading.
@@ -398,7 +429,8 @@ This feedback came from several rounds on the Vale of Zintar topo sheet. Keep to
 
 | Commit | What |
 |---|---|
-| (next) | Classic zone maps fill the window like the topographic ones; their markers keep a steady size on screen |
+| (next) | City plans for single-floor cities (Night Harbor, Faelindral): buildings and walls from the walk grid, district colours, service icons |
+| 30aee30 | Classic zone maps fill the window like the topographic ones; their markers keep a steady size on screen |
 | a8213e2 | World map fills the window with a steady key panel, zone theme colours (world and topo maps), World map link and button, zone highlight |
 | 368132e | Same header and title bar on both map styles; shallows drawn as water on classic maps |
 | e423d08 | Zone-line names on every map open the zone they lead to |
@@ -429,9 +461,11 @@ This feedback came from several rounds on the Vale of Zintar topo sheet. Keep to
    * Try every single-floor outdoor zone.
    * Multi-floor zones and dungeons aren't supported.
 3. **Done (2026-12-10): the topo style is the zone page for the 9 zones it can draw.** Next steps:
-   * **Cities and multi-floor dungeons.** Bring the same viewer to them: either a topo sheet per floor (needs
-     multi-level support in `render_topo`), or legend metadata added to the classic sheets.
-   * **Vector-format zones.** Night Harbor, Caves of Irem and Glinting Hollow have one floor but a vector walk grid.
+   * **Multi-floor cities and dungeons** (Underdocks, Ail Vorith, dungeons). Bring the same viewer to them: either a
+     sheet per floor (needs multi-level support in `render_topo`), or legend metadata added to the classic sheets.
+   * **Vector-format zones.** Caves of Irem and Glinting Hollow have one floor but a vector walk grid (Night Harbor
+     is drawn as a city plan since 2026-12-12).
+   * **City plans:** tell piers apart from buildings; guild names from the atlas' `trainers` list on their buildings.
    * **PNG/PDF exports** of the topo sheets.
    * **Known rough spots:**
      * Great Cavern Sea draws some unreachable rock as straight-edged wedges.
