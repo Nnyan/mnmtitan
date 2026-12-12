@@ -223,7 +223,7 @@ if(f)f.addEventListener('input',()=>{const q=f.value.trim().toLowerCase();
 VIEWER_JS = r"""
 (function(){
 const v=document.getElementById('view');if(!v)return;const sv=v.querySelector('svg');if(!sv)return;
-const b0=sv.viewBox.baseVal,mv=(sv.getAttribute('data-map-view')||'').split(/\s+/).map(Number),cover=v.dataset.fit==='cover';
+const b0=sv.viewBox.baseVal,mv=(sv.getAttribute('data-map-view')||'').split(/\s+/).map(Number),cover=(v.dataset.fit||'').startsWith('cover'),fromTop=v.dataset.fit==='cover-top';
 const home=mv.length===4?{x:mv[0],y:mv[1],w:mv[2],h:mv[3]}:{x:b0.x,y:b0.y,w:b0.width,h:b0.height};if(mv.length===4)v.classList.add('split');
 const chip=document.getElementById('wchip');
 sv.removeAttribute('width');sv.removeAttribute('height');sv.setAttribute('preserveAspectRatio','xMidYMid meet');
@@ -240,7 +240,7 @@ function clamp(){const minW=Math.max(120,home.w/14),maxW=cover?Math.max(home.w,h
  const cx=Math.min(Math.max(vb.x+vb.w/2,home.x),home.x+home.w),cy=Math.min(Math.max(vb.y+vb.h/2,home.y),home.y+home.h);
  vb.x=cx-vb.w/2;vb.y=cy-vb.h/2}
 function fit(){const ar=cw/ch;let {x,y,w,h}=home;
- if(cover){if(w/h>ar){w=h*ar}else{h=w/ar}vb={x:home.x+(home.w-w)/2,y:home.y,w,h};fitW=w;set();return}   // filled, from the topif(w/h>ar){const n=w/ar;y-=(n-h)/2;h=n}else{const n=h*ar;x-=(n-w)/2;w=n}
+ if(cover){if(w/h>ar){w=h*ar}else{h=w/ar}vb={x:home.x+(home.w-w)/2,y:fromTop?home.y:home.y+(home.h-h)/2,w,h};fitW=w;set();return}   // filled (the world map from the top)if(w/h>ar){const n=w/ar;y-=(n-h)/2;h=n}else{const n=h*ar;x-=(n-w)/2;w=n}
  const p=.02;vb={x:x-w*p,y:y-h*p,w:w*(1+2*p),h:h*(1+2*p)};fitW=vb.w;set()}
 function size(){const top=v.getBoundingClientRect().top+scrollY;const h=Math.max(300,innerHeight-top-(v.dataset.legend?26:0));
  v.style.height=h+'px';const side=document.querySelector('.wkey');if(side)side.style.height=h+'px';const ow=cw;cw=v.clientWidth;ch=v.clientHeight;
@@ -572,7 +572,7 @@ def main(out):
         side.append('<h3>Wizard Exodus lands in</h3><p style="margin:0">' + ', '.join(zlink(i, t, mp) for i, t, mp in key.get('exodus', [])) + '</p>')
     side.append(f'<p class="credit">{fresh}{atlas + ". " if atlas else ""}{WIKI_CREDIT} Unofficial fan maps.</p>')
     home = page('MnM Titan: Monsters & Memories atlas', map_tools('overview'),
-                bar + f'<div class="world"><div id="view" data-fit="cover">{inline_svg(out / "overview.svg")}</div>'
+                bar + f'<div class="world"><div id="view" data-fit="cover-top">{inline_svg(out / "overview.svg")}</div>'
                 f'<aside class="wkey">{"".join(side)}</aside></div>', viewer=True)
     write_atomic(out / 'index.html', home)
     write_atomic(out / 'overview.html', home)            # older links
@@ -590,7 +590,7 @@ def main(out):
             svg_text = inline_svg(out / r['file'], r.get('crop'))
             bar = zone_bar(r['title'], z, zid, 'classic' if zid in TOPO else None, tabs)
             legend = legend_html(r['legend']) if r.get('legend') else ''
-            body = (bar + f'<div id="view"{" data-legend=1" if legend else ""}>{svg_text}<a id="wchip" class="noprint" href="index.html#from={zid}" hidden>↗ World map</a></div>'
+            body = (bar + f'<div id="view" data-fit="cover"{" data-legend=1" if legend else ""}>{svg_text}<a id="wchip" class="noprint" href="index.html#from={zid}" hidden>↗ World map</a></div>'
                     + (f'<p class="hint noprint" style="text-align:center;margin:4px">Legend below ↓</p>' if legend else '')
                     + legend + f'<p class="credit">{WIKI_CREDIT} Unofficial fan map.</p>')
             write_atomic(out / f'{name}.html', page(r['title'], map_tools(Path(r['file']).stem), body, viewer=True, zid=zid, page_btns=layers_menu(svg_text)))

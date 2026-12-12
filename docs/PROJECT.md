@@ -103,8 +103,9 @@ nothing. `topo_page` swaps the topo template's own header (`header.tp`, kept for
 **World map (home page).** `overview.py` marks the map area (`data-map-view`, the two panels) and the sheet's title
 and key (`#sheet-title`, `#sheet-key`, `.sheet-margin`), which the page hides. The key and port lists are written to
 `out/overview-key.json` and shown in a steady side panel (`aside.wkey`; a Key button opens it on phones). The site
-viewer's cover mode (`#view data-fit="cover"`) fills the window from the top, zooms out no further than the whole
-map and never pans off it. `index.html#from=<zone>` outlines that zone in red and centres on it: the header's World
+viewer's cover mode (`#view data-fit="cover"`, or `"cover-top"` for the world map, which starts at the top) fills
+the window, zooms out no further than the whole map and never pans off it. Classic zone pages use it too, so every
+map fills the window the same way. `index.html#from=<zone>` outlines that zone in red and centres on it: the header's World
 map link and the "World map" button that appears on a fully zoomed-out zone map both go there.
 
 **Zone theme colours.** `zones_meta.THEME` gives each zone a light colour (`theme(zid)`; unlisted zones get one from
@@ -394,7 +395,8 @@ This feedback came from several rounds on the Vale of Zintar topo sheet. Keep to
 
 | Commit | What |
 |---|---|
-| (this) | World map fills the window with a steady key panel, zone theme colours (world and topo maps), World map link and button, zone highlight |
+| (next) | Classic zone maps fill the window like the topographic ones |
+| a8213e2 | World map fills the window with a steady key panel, zone theme colours (world and topo maps), World map link and button, zone highlight |
 | 368132e | Same header and title bar on both map styles; shallows drawn as water on classic maps |
 | e423d08 | Zone-line names on every map open the zone they lead to |
 | 24f35c7 | Topo: big names and grid numbers when zoomed out, hover popups for points of interest, landmark markers, no white box behind grid numbers |
